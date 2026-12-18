@@ -3,6 +3,10 @@ import SwiftUI
 
 struct WorkingTreeView: View {
     @Bindable var appState: AppState
+    @AppStorage("treeMode") private var tree = false
+    @State private var folded: Set<String> = []
+    @State private var selected: Set<String> = []
+    @State private var anchor: String?
     @State private var filePendingDiscard: FileChange?
     @State private var showStagedSection = true
     @State private var showUnstagedSection = true
@@ -98,6 +102,20 @@ struct WorkingTreeView: View {
                 Divider()
             }
 
+            HStack {
+                Toggle("目录树", isOn: $tree).toggleStyle(.button)
+                Spacer()
+                let batch = (staged + unstaged).filter { selected.contains($0.id) }
+                if let first = batch.first {
+                    Button((first.isStaged ? "取消暂存" : "暂存") + " \(batch.count)") {
+                        Task { await appState.applyFiles(batch); selected = [] }
+                    }
+                    if !first.isStaged {
+                        Button("丢弃…") { Task { await appState.applyFiles(batch, discard: true); selected = [] } }
+                    }
+                }
+            }.padding(6).controlSize(.small)
+                .onChange(of: appState.activeRepositoryPath) { selected = []; folded = []; anchor = nil }
             // File Lists
             if staged.isEmpty && unstaged.isEmpty && conflicted.isEmpty {
                 VStack(spacing: 10) {
@@ -113,7 +131,7 @@ struct WorkingTreeView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .padding()
             } else {
-                KeyboardList(items: conflicted + (showStagedSection ? staged : []) + (showUnstagedSection ? unstaged : []), selected: appState.selectedFile, select: { item in Task { await appState.loadDiff(for: item) } }, space: { file in
+                KeyboardList(items: conflicted + (showStagedSection ? visible(staged) : []) + (showUnstagedSection ? visible(unstaged) : []), selected: appState.selectedFile, select: { item in selected = []; Task { await appState.loadDiff(for: item) } }, space: { file in
                     Task {
                         if file.isStaged { await appState.unstageFile(file) }
                         else if !file.isConflicted { await appState.stageFile(file) }
@@ -167,17 +185,7 @@ struct WorkingTreeView: View {
                                     .padding(.horizontal, 14)
                                     .padding(.vertical, 8)
                             } else {
-                                ForEach(staged) { file in
-                                    FileChangeRowView(appState: appState,
-                                        file: file,
-                                        isSelected: appState.selectedFile?.id == file.id,
-                                        onSelect: { Task { await appState.loadDiff(for: file) } },
-                                        onPrimaryAction: { Task { await appState.unstageFile(file) } },
-                                        onDiscard: nil,
-                                        onRevealInFinder: { reveal(file) },
-                                        onOpenInEditor: { openInEditor(file) }
-                                    )
-                                }
+                                fileRows(staged)
                             }
                         }
 
@@ -191,6 +199,8 @@ struct WorkingTreeView: View {
                             isExpanded: $showUnstagedSection
                         ) {
                             if !unstaged.isEmpty {
+                                Button("全部丢弃…") { Task { await appState.applyFiles(unstaged, discard: true) } }
+                                    .buttonStyle(.borderless).foregroundStyle(.red).font(.caption)
                                 Button("全部暂存") {
                                     Task { await appState.stageAll() }
                                 }
@@ -208,17 +218,7 @@ struct WorkingTreeView: View {
                                     .padding(.horizontal, 14)
                                     .padding(.vertical, 8)
                             } else {
-                                ForEach(unstaged) { file in
-                                    FileChangeRowView(appState: appState,
-                                        file: file,
-                                        isSelected: appState.selectedFile?.id == file.id,
-                                        onSelect: { Task { await appState.loadDiff(for: file) } },
-                                        onPrimaryAction: { Task { await appState.stageFile(file) } },
-                                        onDiscard: { filePendingDiscard = file },
-                                        onRevealInFinder: { reveal(file) },
-                                        onOpenInEditor: { openInEditor(file) }
-                                    )
-                                }
+                                fileRows(unstaged)
                             }
                         }
                     }
@@ -442,6 +442,66 @@ struct WorkingTreeView: View {
         }
         .padding(10)
         .background(Color(nsColor: .windowBackgroundColor))
+    }
+
+    private func folders(_ file: FileChange) -> [String] {
+        guard tree else { return [] }
+        let parts = file.path.split(separator: "/").dropLast()
+        return parts.indices.map { parts[...$0].joined(separator: "/") }
+    }
+
+    private func visible(_ files: [FileChange]) -> [FileChange] {
+        guard tree else { return files }
+        return files.filter { item in
+            !folders(item).contains { folded.contains("\(item.isStaged):" + $0) }
+        }
+    }
+
+    private func fileRows(_ files: [FileChange]) -> some View {
+        let ordered = visible(files)
+        return ForEach(Array(files.enumerated()), id: \.element.id) { i, file in
+            let ancestors = folders(file)
+            let previous = i == 0 ? [] : folders(files[i - 1])
+            ForEach(ancestors, id: \.self) { folder in
+                let key = "\(file.isStaged):" + folder
+                if !previous.contains(folder) && !ancestors.prefix(while: { $0 != folder }).contains(where: { folded.contains("\(file.isStaged):" + $0) }) {
+                    Button {
+                        if !folded.insert(key).inserted { folded.remove(key) }
+                    } label: {
+                        Label((folder as NSString).lastPathComponent, systemImage: folded.contains(key) ? "folder" : "folder.fill")
+                    }.buttonStyle(.plain).padding(.vertical, 4)
+                        .padding(.leading, CGFloat(folder.split(separator: "/").count * 10))
+                        .contextMenu {
+                            let group = files.filter { $0.path.hasPrefix(folder + "/") }
+                            Button(file.isStaged ? "取消暂存目录" : "暂存目录") { Task { await appState.applyFiles(group) } }
+                            if !file.isStaged {
+                                Button("丢弃目录改动…") { Task { await appState.applyFiles(group, discard: true) } }
+                            }
+                        }
+                }
+            }
+            if !ancestors.contains(where: { folded.contains("\(file.isStaged):" + $0) }) {
+                FileChangeRowView(appState: appState, file: file,
+                    isSelected: selected.contains(file.id) || (selected.isEmpty && appState.selectedFile?.id == file.id),
+                    onSelect: {
+                        selected.formIntersection(ordered.map(\.id))
+                        if NSEvent.modifierFlags.contains(.shift), let start = ordered.firstIndex(where: { $0.id == anchor }),
+                           let end = ordered.firstIndex(of: file) {
+                            selected = Set(ordered[min(start,end)...max(start,end)].map(\.id))
+                        } else {
+                            if NSEvent.modifierFlags.contains(.command) {
+                                if !selected.insert(file.id).inserted { selected.remove(file.id) }
+                            } else { selected = [file.id] }
+                            anchor = file.id
+                        }
+                        Task { await appState.loadDiff(for: file) }
+                    },
+                    onPrimaryAction: { Task { await appState.applyFiles([file]); selected = [] } },
+                    onDiscard: file.isStaged ? nil : { filePendingDiscard = file },
+                    onRevealInFinder: { reveal(file) }, onOpenInEditor: { openInEditor(file) }
+                ).padding(.leading, CGFloat(min(6, ancestors.count) * 10)).id(file.id)
+            }
+        }
     }
 
     private func reveal(_ file: FileChange) {

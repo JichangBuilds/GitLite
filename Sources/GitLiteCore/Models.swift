@@ -202,7 +202,7 @@ public struct FileChange: Identifiable, Hashable, Sendable {
     }
 
     public var directoryPath: String {
-        let dir = URL(fileURLWithPath: path).deletingLastPathComponent().path
+        let dir = (path as NSString).deletingLastPathComponent
         return dir == "/" || dir == "." || dir.isEmpty ? "" : dir.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
     }
 }

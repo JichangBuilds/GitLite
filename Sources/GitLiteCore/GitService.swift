@@ -209,6 +209,17 @@ public final class GitService: Sendable {
         try await runner.runChecked(arguments: ["add", "--", path], in: repoPath)
     }
 
+    public func changeIndex(at path: String, files: [FileChange], stage: Bool) async throws {
+        let paths = Array(Set(files.flatMap { [$0.path] + [$0.originalPath].compactMap { $0 } }))
+        guard !paths.isEmpty else { return }
+        var args = ["add", "-A", "--"]
+        if !stage {
+            let head = try await runner.run(arguments: ["rev-parse", "--verify", "HEAD"], in: path)
+            args = head.succeeded ? ["reset", "-q", "HEAD", "--"] : ["rm", "--cached", "-f", "--"]
+        }
+        try await runner.runChecked(arguments: ["--literal-pathspecs"] + args + paths, in: path)
+    }
+
     public func stageAll(at repoPath: String) async throws {
         try await runner.runChecked(arguments: ["add", "-A"], in: repoPath)
     }
@@ -243,14 +254,10 @@ public final class GitService: Sendable {
             do {
                 try FileManager.default.trashItem(at: fileURL, resultingItemURL: nil)
             } catch {
-                do {
-                    try FileManager.default.removeItem(at: fileURL)
-                } catch {
-                    throw GitError.fileOperationFailed(error.localizedDescription)
-                }
+                throw GitError.fileOperationFailed(error.localizedDescription)
             }
         } else {
-            try await runner.runChecked(arguments: ["restore", "--worktree", "--", file.path], in: repoPath)
+            try await runner.runChecked(arguments: ["--literal-pathspecs", "restore", "--worktree", "--", file.path], in: repoPath)
         }
     }
 

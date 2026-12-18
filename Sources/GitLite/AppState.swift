@@ -706,6 +706,28 @@ public final class AppState {
 
     // MARK: - Working Tree & Hunk Actions
 
+    func applyFiles(_ files: [FileChange], discard: Bool = false) async {
+        guard let path = activeRepositoryPath, let first = files.first,
+              files.allSatisfy({ $0.isStaged == first.isStaged && !$0.isConflicted }) else { return }
+        if discard {
+            let newCount = files.filter(\.isUntracked).count
+            guard !first.isStaged, confirm("丢弃 \(files.count) 个文件的改动？",
+                "还原 \(files.count - newCount) 个已跟踪文件，将 \(newCount) 个未跟踪文件移入废纸篓。\n" + files.prefix(8).map(\.path).joined(separator: "\n")) else { return }
+        }
+        await runGitAction(path, "正在处理文件…") {
+            if discard {
+                let current = try await self.gitService.fetchStatus(at: path)
+                guard Set(files).isSubset(of: Set(current.unstaged)) else {
+                    throw GitError.fileOperationFailed("文件状态有变化，请重新选择")
+                }
+                for file in files { try await self.gitService.discardFile(at: path, file: file) }
+            } else {
+                try await self.gitService.changeIndex(at: path, files: files, stage: !first.isStaged)
+            }
+            await self.refreshActiveRepository()
+        }
+    }
+
     public func stageFile(_ file: FileChange) async {
         guard let repoPath = activeRepositoryPath else { return }
         await runGitAction(repoPath, "正在暂存 \(file.fileName)...") {

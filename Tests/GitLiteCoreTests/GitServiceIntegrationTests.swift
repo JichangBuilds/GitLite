@@ -20,6 +20,22 @@ struct GitServiceIntegrationTests {
         try await runner.runChecked(arguments: ["config", "user.email", "tester@gitlite.local"], in: dir.path)
     }
 
+    @Test func literalBatch() async throws {
+        let repo = try makeTempDir(prefix: "batch")
+        defer { try? FileManager.default.removeItem(at: repo) }
+        try await initRepo(at: repo)
+        for name in ["a*", "abc", "中文"] {
+            try name.write(to: repo.appendingPathComponent(name), atomically: true, encoding: .utf8)
+        }
+        let initial = try await service.fetchStatus(at: repo.path)
+        try await service.changeIndex(at: repo.path, files: initial.unstaged.filter { $0.path != "abc" }, stage: true)
+        let status = try await service.fetchStatus(at: repo.path)
+        #expect(status.staged.count == 2 && status.unstaged.first?.path == "abc")
+        try await service.changeIndex(at: repo.path, files: status.staged, stage: false)
+        let result = try await service.fetchStatus(at: repo.path)
+        #expect(result.unstaged.count == 3)
+    }
+
     @Test("未初始化分支（Unborn Branch）暂存、取消暂存与中文多行提交")
     func unbornBranchStageUnstageAndCommit() async throws {
         let repo = try makeTempDir(prefix: "gitlite-unborn")
