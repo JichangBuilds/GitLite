@@ -4,6 +4,8 @@ import SwiftUI
 struct CommitHistoryView: View {
     @Bindable var appState: AppState
 
+    @AppStorage("graphAvatar") private var avatar = true
+    @AppStorage("graphHash") private var hashVisible = true
     @State private var expandedHash: String?
     private let rowHeight: CGFloat = 32
     private var maxGraphLanes: Int {
@@ -13,6 +15,34 @@ struct CommitHistoryView: View {
     var body: some View {
         VStack(spacing: 0) {
             historyToolbar
+            HStack(spacing: 8) {
+                if appState.commitSearchQuery.isEmpty {
+                    Text("分支图").frame(width: CGFloat(maxGraphLanes) * 16 + 18)
+                }
+                Text("提交信息").frame(maxWidth: .infinity, alignment: .leading)
+                Button("作者") { avatar.toggle() }.frame(width: 112, alignment: .trailing).help("切换头像")
+                Text("时间").frame(width: 90, alignment: .trailing)
+                Button(hashVisible ? "Hash" : "+") { hashVisible.toggle() }
+                    .frame(width: hashVisible ? 60 : 12, alignment: .trailing)
+            }.font(.caption).buttonStyle(.plain).foregroundStyle(.secondary)
+                .padding(.horizontal, 10).padding(.vertical, 5)
+            if let count = appState.activeSummary?.totalDirtyCount, count > 0, appState.commitSearchQuery.isEmpty {
+                Button {
+                    appState.activeTab = .changes
+                } label: {
+                    HStack {
+                        Canvas { context, size in
+                            var path = Path()
+                            path.move(to: CGPoint(x: 11, y: 19))
+                            path.addLine(to: CGPoint(x: 11, y: size.height))
+                            context.stroke(path, with: .color(.secondary), style: StrokeStyle(lineWidth: 1.5, dash: [3, 2]))
+                            context.stroke(Path(ellipseIn: CGRect(x: 6, y: 9, width: 10, height: 10)), with: .color(.orange), lineWidth: 2)
+                        }.frame(width: CGFloat(maxGraphLanes) * 16 + 18, height: 28)
+                        Text("未提交的更改 · \(count) 个文件").font(.callout)
+                        Spacer()
+                    }.padding(.horizontal, 10).contentShape(Rectangle())
+                }.buttonStyle(.plain)
+            }
             Divider()
 
             VSplitView {
@@ -312,6 +342,13 @@ struct CommitHistoryView: View {
 }
 
 private struct CommitGraphRowView: View {
+    @AppStorage("graphAvatar") private var avatar = true
+    @AppStorage("graphHash") private var hashVisible = true
+    private var refs: [CommitRef] {
+        let priorities: [CommitRef.Kind: Int] = [.head: 0, .localBranch: 1, .tag: 2, .remoteBranch: 3]
+        return row.commit.refs.sorted { priorities[$0.kind, default: 4] < priorities[$1.kind, default: 4] }
+    }
+
     let row: CommitGraphRow
     let query: String
     private func highlighted(_ value: String) -> Text {
@@ -342,8 +379,12 @@ private struct CommitGraphRowView: View {
 
             // Ref pills + Commit Subject
             HStack(spacing: 5) {
-                ForEach(row.commit.refs.prefix(4)) { ref in
-                    RefBadgePill(ref: ref)
+                ForEach(refs.prefix(2)) { ref in
+                    RefBadgePill(ref: ref).frame(maxWidth: 106).help(ref.name)
+                }
+                if refs.count > 2 {
+                    Text("+\(refs.count - 2)").font(.caption).padding(3)
+                        .background(.quaternary, in: Capsule()).help(refs.map(\.name).joined(separator: "\n"))
                 }
                 highlighted(row.commit.subject)
                     .font(.system(size: 12.5, weight: (row.commit.isHead || isSelected) ? .semibold : .regular))
@@ -353,11 +394,18 @@ private struct CommitGraphRowView: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
 
-            highlighted(row.commit.authorName)
+            HStack(spacing: 4) {
+                if avatar {
+                    let seed = row.commit.authorEmail.utf8.reduce(0) { ($0 * 31 + Int($1)) % 997 }
+                    Text(String(row.commit.authorName.prefix(1)).uppercased()).font(.caption2)
+                        .frame(width: 18, height: 18)
+                        .background(GitLiteTheme.graphColor(for: seed).opacity(0.22), in: Circle())
+                }
+                highlighted(row.commit.authorName)
                 .font(.system(size: 11.5))
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
-                .frame(width: 96, alignment: .trailing)
+            }.frame(width: 112, alignment: .trailing)
 
             GitTime(row.commit.relativeDate)
                 .font(.system(size: 11))
@@ -365,6 +413,7 @@ private struct CommitGraphRowView: View {
                 .lineLimit(1)
                 .frame(width: 90, alignment: .trailing)
 
+            if hashVisible {
             Button(action: onCopyHash) {
                 highlighted(row.commit.shortHash)
                     .font(.system(size: 11, design: .monospaced))
@@ -373,6 +422,7 @@ private struct CommitGraphRowView: View {
             .buttonStyle(.plain)
             .frame(width: 60, alignment: .trailing)
             .help("点击复制提交 Hash")
+            } else { Color.clear.frame(width: 12) }
         }
         .padding(.horizontal, 10)
         .frame(height: rowHeight)
@@ -469,11 +519,12 @@ private struct CommitGraphCellCanvas: View {
             }
 
             let dotRect = CGRect(x: nodeX - radius, y: midY - radius, width: radius * 2, height: radius * 2)
+            context.stroke(Path(ellipseIn: dotRect), with: .color(Color(nsColor: .textBackgroundColor)), lineWidth: 3)
             context.fill(Path(ellipseIn: dotRect), with: .color(nodeColor))
 
             if row.commit.isMergeCommit {
                 let innerRect = CGRect(x: nodeX - 2, y: midY - 2, width: 4, height: 4)
-                context.fill(Path(ellipseIn: innerRect), with: .color(.white))
+                context.fill(Path(ellipseIn: innerRect), with: .color(Color(nsColor: .textBackgroundColor)))
             }
         }
     }
