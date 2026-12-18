@@ -359,7 +359,7 @@ private struct CommitGraphRowView: View {
                 .lineLimit(1)
                 .frame(width: 96, alignment: .trailing)
 
-            Text(row.commit.relativeDate)
+            GitTime(row.commit.relativeDate)
                 .font(.system(size: 11))
                 .foregroundStyle(isSelected ? Color.white.opacity(0.8) : .secondary)
                 .lineLimit(1)

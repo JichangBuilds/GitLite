@@ -412,6 +412,9 @@ public enum GitParsers {
     private static func extractPathsFromDiffGitHeader(_ line: String) -> (oldPath: String?, newPath: String?) {
         // diff --git a/foo bar.txt b/foo bar.txt
         let body = String(line.dropFirst("diff --git ".count))
+        for range in body.ranges(of: " b/") where body.dropFirst(2)[..<range.lowerBound] == body[range.upperBound...] {
+            return (String(body[range.upperBound...]), String(body[range.upperBound...]))
+        }
         if let range = body.range(of: " b/") {
             let left = String(body[..<range.lowerBound])
             let right = String(body[range.upperBound...])
@@ -709,6 +712,30 @@ public enum GitParsers {
     /// Parses `git show --name-status --numstat` or separate name-status + numstat output.
     public static func parseCommitFiles(nameStatusOutput: String, numstatOutput: String) -> [CommitFileChange] {
         var statsMap: [String: (Int?, Int?)] = [:]
+        if nameStatusOutput.contains("\0") {
+            var stats = numstatOutput.split(separator: "\0").makeIterator()
+            while let record = stats.next() {
+                let fields = record.split(separator: "\t", maxSplits: 2, omittingEmptySubsequences: false)
+                guard fields.count == 3 else { continue }
+                var path = fields[2]
+                if path.isEmpty {
+                    guard stats.next() != nil, let destination = stats.next() else { break }
+                    path = destination
+                }
+                statsMap[String(path)] = (Int(fields[0]), Int(fields[1]))
+            }
+            var names = nameStatusOutput.split(separator: "\0").makeIterator()
+            var result: [CommitFileChange] = []
+            while let code = names.next()?.first, let first = names.next() {
+                let status = FileChangeStatus.fromCode(code)
+                let renamed = status == .renamed || status == .copied
+                guard let path = renamed ? names.next() : first else { break }
+                let stat = statsMap[String(path)]
+                result.append(CommitFileChange(status: status, path: String(path),
+                    oldPath: renamed ? String(first) : nil, additions: stat?.0, deletions: stat?.1))
+            }
+            return result
+        }
         for line in numstatOutput.split(separator: "\n") {
             let cols = line.split(separator: "\t", omittingEmptySubsequences: false).map(String.init)
             guard cols.count >= 3 else { continue }

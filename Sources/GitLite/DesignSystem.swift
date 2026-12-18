@@ -204,3 +204,28 @@ extension String {
         return self
     }
 }
+
+struct GitTime: View {
+    let timestamp: String
+    init(_ timestamp: String) { self.timestamp = timestamp }
+
+    private static let relative: RelativeDateTimeFormatter = {
+        let formatter = RelativeDateTimeFormatter()
+        formatter.locale = Locale(identifier: "zh_Hans")
+        formatter.unitsStyle = .short
+        return formatter
+    }()
+    private static let exact: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyy-MM-dd HH:mm:ss"
+        return formatter
+    }()
+
+    var body: some View {
+        if let seconds = TimeInterval(timestamp) {
+            let date = Date(timeIntervalSince1970: seconds)
+            Text(Self.relative.localizedString(for: date, relativeTo: Date()))
+                .monospacedDigit().help(Self.exact.string(from: date))
+        }
+    }
+}

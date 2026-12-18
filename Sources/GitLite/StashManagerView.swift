@@ -60,7 +60,7 @@ struct StashManagerView: View {
                                 if !stash.branchName.isEmpty {
                                     CompactBadge(text: stash.branchName, color: .secondary, icon: "arrow.triangle.branch")
                                 }
-                                Text(stash.relativeDate)
+                                GitTime(stash.relativeDate)
                                     .font(.system(size: 11))
                                     .foregroundStyle(.secondary)
                             }
@@ -201,7 +201,7 @@ struct StashManagerView: View {
                         .lineLimit(1)
                 }
                 Spacer()
-                Text(stash.relativeDate)
+                GitTime(stash.relativeDate)
                     .font(.system(size: 10.5))
                     .foregroundStyle(isSelected ? Color.white.opacity(0.8) : .secondary)
             }

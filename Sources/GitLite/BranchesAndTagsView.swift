@@ -240,7 +240,7 @@ struct BranchesAndTagsView: View {
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                     Spacer()
-                    Text(branch.lastCommitRelativeDate)
+                    GitTime(branch.lastCommitRelativeDate)
                         .font(.system(size: 10.5))
                         .foregroundStyle(.tertiary)
                 }
@@ -297,7 +297,7 @@ struct BranchesAndTagsView: View {
 
             Spacer()
 
-            Text(branch.lastCommitRelativeDate)
+            GitTime(branch.lastCommitRelativeDate)
                 .font(.system(size: 10.5))
                 .foregroundStyle(.tertiary)
 
@@ -328,7 +328,7 @@ struct BranchesAndTagsView: View {
                 }
             }
             Spacer()
-            Text(tag.relativeDate)
+            GitTime(tag.relativeDate)
                 .font(.system(size: 10.5))
                 .foregroundStyle(.tertiary)
             Button(role: .destructive) {

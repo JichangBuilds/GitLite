@@ -373,7 +373,7 @@ struct OverviewDashboardView: View {
                             .lineLimit(1)
                     }
                     if let rel = summary?.lastCommitRelativeDate {
-                        Text("(\(rel))")
+                        GitTime(rel)
                             .font(.system(size: 10.5))
                             .foregroundStyle(.tertiary)
                             .lineLimit(1)

@@ -162,7 +162,7 @@ public final class GitService: Sendable {
 
     private func fetchLastCommitBrief(at repoPath: String) async -> (shortHash: String, relativeDate: String, subject: String)? {
         guard let result = try? await runner.run(
-            arguments: ["log", "-1", "--format=%h%x1f%ar%x1f%s"],
+            arguments: ["log", "-1", "--format=%h%x1f%at%x1f%s"],
             in: repoPath,
             timeoutSeconds: 5
         ), result.succeeded else {
@@ -360,7 +360,7 @@ public final class GitService: Sendable {
     public func fetchBranches(at repoPath: String) async throws -> [BranchInfo] {
         let format = "%(refname)%00" // unused placeholder, use unit/record separators below
         _ = format
-        let sepFormat = "%(refname)%1f%(refname:short)%1f%(HEAD)%1f%(upstream:short)%1f%(upstream:track)%1f%(objectname:short)%1f%(contents:subject)%1f%(committerdate:relative)%1e"
+        let sepFormat = "%(refname)%1f%(refname:short)%1f%(HEAD)%1f%(upstream:short)%1f%(upstream:track)%1f%(objectname:short)%1f%(contents:subject)%1f%(committerdate:unix)%1e"
         let output = try await runner.runChecked(
             arguments: [
                 "for-each-ref",
@@ -447,7 +447,7 @@ public final class GitService: Sendable {
         allBranches: Bool = true,
         searchQuery: String = "", mode: HistorySearch = .recent
     ) async throws -> [CommitInfo] {
-        let format = "%H%x1f%h%x1f%P%x1f%an%x1f%ae%x1f%at%x1f%ar%x1f%D%x1f%s%x1f%b%x1e"
+        let format = "%H%x1f%h%x1f%P%x1f%an%x1f%ae%x1f%at%x1f%at%x1f%D%x1f%s%x1f%b%x1e"
         let trimmedQuery = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
         let effectiveLimit = trimmedQuery.isEmpty || mode != .recent ? limit : max(limit, 600)
 
@@ -499,12 +499,12 @@ public final class GitService: Sendable {
 
     public func fetchCommitFiles(at repoPath: String, hash: String) async throws -> [CommitFileChange] {
         async let nameStatusTask = runner.runChecked(
-            arguments: ["show", "--format=", "-m", "--first-parent", "--name-status", hash],
+            arguments: ["show", "--format=", "-m", "--first-parent", "--name-status", "-z", "-M", hash],
             in: repoPath,
             timeoutSeconds: 15
         )
         async let numstatTask = runner.runChecked(
-            arguments: ["show", "--format=", "-m", "--first-parent", "--numstat", hash],
+            arguments: ["show", "--format=", "-m", "--first-parent", "--numstat", "-z", "-M", hash],
             in: repoPath,
             timeoutSeconds: 15
         )
@@ -533,7 +533,7 @@ public final class GitService: Sendable {
 
     public func fetchStashes(at repoPath: String) async throws -> [StashEntry] {
         let output = try await runner.runChecked(
-            arguments: ["stash", "list", "--format=%gd%x1f%H%x1f%ar%x1f%gs%x1e"],
+            arguments: ["stash", "list", "--format=%gd%x1f%H%x1f%at%x1f%gs%x1e"],
             in: repoPath,
             timeoutSeconds: 10
         )
@@ -588,7 +588,7 @@ public final class GitService: Sendable {
             arguments: [
                 "tag",
                 "--sort=-creatordate",
-                "--format=%(refname:short)%1f%(objectname:short)%1f%(creatordate:relative)%1f%(contents:subject)%1e"
+                "--format=%(refname:short)%1f%(objectname:short)%1f%(creatordate:unix)%1f%(contents:subject)%1e"
             ],
             in: repoPath,
             timeoutSeconds: 10

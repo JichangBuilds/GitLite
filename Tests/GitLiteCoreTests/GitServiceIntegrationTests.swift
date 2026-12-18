@@ -64,6 +64,14 @@ struct GitServiceIntegrationTests {
         let files = try await service.fetchCommitFiles(at: repo.path, hash: commits[0].hash)
         #expect(files.count == 1)
         #expect(files[0].path == "中文 笔记.md")
+        let destination = "新\t名字.md"
+        try FileManager.default.moveItem(at: fileURL, to: repo.appendingPathComponent(destination))
+        try "你好 GitLite\n第二行\n新增\n".write(to: repo.appendingPathComponent(destination), atomically: true, encoding: .utf8)
+        try await service.stageAll(at: repo.path)
+        _ = try await service.commit(at: repo.path, message: "重命名")
+        let renamed = try await service.fetchCommitFiles(at: repo.path, hash: "HEAD")
+        #expect(renamed.first?.oldPath == "中文 笔记.md")
+        #expect(renamed.first?.path == destination && renamed.first?.additions == 1)
     }
 
     @Test("Hunk 级精细暂存、取消暂存与丢弃代码块")
