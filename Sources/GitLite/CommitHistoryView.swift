@@ -247,21 +247,21 @@ struct CommitHistoryView: View {
                                         VStack(alignment: .leading, spacing: 1) {
                                             Text(file.fileName)
                                                 .font(.system(size: 11.5, weight: isSel ? .semibold : .regular))
-                                                .foregroundStyle(isSel ? .white : .primary)
+                                                .foregroundStyle(.primary)
                                                 .lineLimit(1)
                                             let dir = URL(fileURLWithPath: file.path).deletingLastPathComponent().path
                                             if dir != "/" && dir != "." && !dir.isEmpty {
                                                 Text(dir.trimmingCharacters(in: CharacterSet(charactersIn: "/")))
                                                     .font(.system(size: 10))
-                                                    .foregroundStyle(isSel ? Color.white.opacity(0.8) : .secondary)
+                                                    .foregroundStyle(.secondary)
                                                     .lineLimit(1)
                                             }
                                         }
                                         Spacer()
                                         if let a = file.additions, let d = file.deletions {
                                             HStack(spacing: 3) {
-                                                if a > 0 { Text("+\(a)").foregroundStyle(isSel ? .white : .green) }
-                                                if d > 0 { Text("-\(d)").foregroundStyle(isSel ? .white : .red) }
+                                                if a > 0 { Text("+\(a)").foregroundStyle(.green) }
+                                                if d > 0 { Text("-\(d)").foregroundStyle(.red) }
                                             }
                                             .font(.system(size: 10, design: .monospaced))
                                         }
@@ -270,7 +270,7 @@ struct CommitHistoryView: View {
                                     .padding(.vertical, 4)
                                     .background(
                                         RoundedRectangle(cornerRadius: 5)
-                                            .fill(isSel ? Color.accentColor : .clear)
+                                            .fill(isSel ? GitLiteTheme.selection : .clear)
                                             .padding(.horizontal, 4)
                                     )
                                     .contentShape(Rectangle())
@@ -347,7 +347,7 @@ private struct CommitGraphRowView: View {
                 }
                 highlighted(row.commit.subject)
                     .font(.system(size: 12.5, weight: (row.commit.isHead || isSelected) ? .semibold : .regular))
-                    .foregroundStyle(isSelected ? .white : .primary)
+                    .foregroundStyle(.primary)
                     .lineLimit(1)
                     .truncationMode(.tail)
             }
@@ -355,20 +355,20 @@ private struct CommitGraphRowView: View {
 
             highlighted(row.commit.authorName)
                 .font(.system(size: 11.5))
-                .foregroundStyle(isSelected ? Color.white.opacity(0.85) : .secondary)
+                .foregroundStyle(.secondary)
                 .lineLimit(1)
                 .frame(width: 96, alignment: .trailing)
 
             GitTime(row.commit.relativeDate)
                 .font(.system(size: 11))
-                .foregroundStyle(isSelected ? Color.white.opacity(0.8) : .secondary)
+                .foregroundStyle(.secondary)
                 .lineLimit(1)
                 .frame(width: 90, alignment: .trailing)
 
             Button(action: onCopyHash) {
                 highlighted(row.commit.shortHash)
                     .font(.system(size: 11, design: .monospaced))
-                    .foregroundStyle(isSelected ? .white : .secondary)
+                    .foregroundStyle(.secondary)
             }
             .buttonStyle(.plain)
             .frame(width: 60, alignment: .trailing)
@@ -378,10 +378,11 @@ private struct CommitGraphRowView: View {
         .frame(height: rowHeight)
         .background(
             isSelected
-                ? Color.accentColor
+                ? GitLiteTheme.selection
                 : (isHovering ? Color.primary.opacity(0.04) : Color.clear)
         )
         .contentShape(Rectangle())
+        .overlay(alignment: .leading) { if isSelected { Color.accentColor.frame(width: 2.5) } }
         .onTapGesture(perform: onSelect)
         .onHover { isHovering = $0 }
         .contextMenu {

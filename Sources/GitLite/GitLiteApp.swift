@@ -60,6 +60,7 @@ struct GitLiteApp: App {
         Window("GitLite", id: "main") {
             MainWindowRoot(appState: appState, appDelegate: appDelegate)
         }
+        .windowToolbarStyle(.unified)
         .defaultSize(width: 1180, height: 760)
         .commands {
             CommandGroup(after: .newItem) {

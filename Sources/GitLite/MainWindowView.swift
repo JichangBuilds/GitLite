@@ -60,8 +60,7 @@ struct MainWindowView: View {
 
     private var windowTitle: String {
         if let repo = appState.activeRepository {
-            let branch = appState.activeSummary?.branchName ?? ""
-            return branch.isEmpty ? "GitLite — \(repo.name)" : "\(repo.name) (\(branch))"
+            return repo.name
         }
         return "GitLite — 多仓库总览"
     }
@@ -281,8 +280,6 @@ struct MainWindowView: View {
             OverviewDashboardView(appState: appState)
         case .repository:
             VStack(spacing: 0) {
-                repoTabHeaderBar
-                Divider()
 
                 switch appState.activeTab {
                 case .changes:
@@ -298,7 +295,7 @@ struct MainWindowView: View {
         }
     }
 
-    private var repoTabHeaderBar: some View {
+    private var branchButton: some View {
         HStack(spacing: 12) {
             // Quick Branch Switcher Button
             if let summary = appState.activeSummary {
@@ -309,7 +306,7 @@ struct MainWindowView: View {
                         Image(systemName: "arrow.triangle.branch")
                             .font(.system(size: 11, weight: .semibold))
                             .foregroundStyle(.blue)
-                        Text(summary.branchName)
+                        Text(summary.branchName).frame(maxWidth: 130)
                             .font(.system(size: 12.5, weight: .semibold))
                             .lineLimit(1)
                         Image(systemName: "chevron.down")
@@ -327,116 +324,7 @@ struct MainWindowView: View {
                 .help("快速切换或新建分支")
             }
 
-            // Tab Switcher
-            HStack(spacing: 3) {
-                ForEach(RepoTab.allCases) { tab in
-                    let isSelected = appState.activeTab == tab
-                    let badgeCount: Int = {
-                        switch tab {
-                        case .changes: return appState.activeSummary?.totalDirtyCount ?? 0
-                        case .stashes: return appState.activeSummary?.stashCount ?? 0
-                        default: return 0
-                        }
-                    }()
-
-                    Button {
-                        appState.activeTab = tab
-                        Task {
-                            switch tab {
-                            case .changes: await appState.refreshActiveRepository(reloadAllTabs: false)
-                            case .history: await appState.loadCommits()
-                            case .branches: await appState.loadBranchesTagsAndRemotes()
-                            case .stashes: await appState.loadStashes()
-                            }
-                        }
-                    } label: {
-                        HStack(spacing: 5) {
-                            Image(systemName: tab.icon)
-                                .font(.system(size: 11))
-                            Text(tab.rawValue)
-                                .font(.system(size: 12, weight: isSelected ? .semibold : .regular))
-                            if badgeCount > 0 {
-                                Text("\(badgeCount)")
-                                    .font(.system(size: 10, weight: .bold, design: .monospaced))
-                                    .foregroundStyle(isSelected ? .white : .orange)
-                                    .padding(.horizontal, 5)
-                                    .padding(.vertical, 0.5)
-                                    .background(
-                                        (isSelected ? Color.white.opacity(0.25) : Color.orange.opacity(0.16)),
-                                        in: Capsule()
-                                    )
-                            }
-                        }
-                        .foregroundStyle(isSelected ? .white : .primary)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 5)
-                        .background(
-                            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                .fill(isSelected ? Color.accentColor : Color.clear)
-                        )
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-            .padding(2)
-            .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 8))
-
-            Spacer()
-
-            // Quick External Tools Buttons
-            if let repoPath = appState.activeRepositoryPath {
-                HStack(spacing: 4) {
-                    Button {
-                        appState.openInFinder(path: repoPath)
-                    } label: {
-                        Image(systemName: "folder")
-                    }
-                    .buttonStyle(.borderless)
-                    .help("在 Finder 中打开仓库")
-
-                    Menu {
-                        if appState.installedTerminals.isEmpty {
-                            Text("未检测到终端应用")
-                        } else {
-                            ForEach(appState.installedTerminals) { tool in
-                                Button(tool.name) {
-                                    appState.openInTerminal(path: repoPath, tool: tool)
-                                }
-                            }
-                        }
-                    } label: {
-                        Image(systemName: "terminal")
-                    } primaryAction: {
-                        appState.openInTerminal(path: repoPath)
-                    }
-                    .menuStyle(.borderlessButton)
-                    .fixedSize()
-                    .help("在终端中打开（长按或点击箭头可切换终端）")
-
-                    Menu {
-                        if appState.installedEditors.isEmpty {
-                            Text("未检测到编辑器")
-                        } else {
-                            ForEach(appState.installedEditors) { tool in
-                                Button(tool.name) {
-                                    appState.openInEditor(path: repoPath, tool: tool)
-                                }
-                            }
-                        }
-                    } label: {
-                        Image(systemName: "chevron.left.forwardslash.chevron.right")
-                    } primaryAction: {
-                        appState.openInEditor(path: repoPath)
-                    }
-                    .menuStyle(.borderlessButton)
-                    .fixedSize()
-                    .help("在编辑器中打开（点击箭头可选择其他编辑器）")
-                }
-            }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 7)
-        .background(Color(nsColor: .windowBackgroundColor))
     }
 
     private var branchQuickSwitchPopover: some View {
@@ -507,7 +395,27 @@ struct MainWindowView: View {
     @ToolbarContentBuilder
     private var toolbarContent: some ToolbarContent {
         if appState.activeRepositoryPath != nil {
+            ToolbarItem(placement: .navigation) { branchButton }
+            ToolbarItem(placement: .principal) {
+                Picker("页面", selection: $appState.activeTab) {
+                    ForEach(RepoTab.allCases) { tab in
+                        let count = tab == .changes ? appState.activeSummary?.totalDirtyCount : (tab == .stashes ? appState.activeSummary?.stashCount : nil)
+                        Text(tab.rawValue + ((count ?? 0) > 0 ? " \(count ?? 0)" : "")).tag(tab)
+                    }
+                }.labelsHidden().pickerStyle(.segmented).monospacedDigit()
+                    .onChange(of: appState.activeTab) { Task { await appState.refreshActiveRepository() } }
+            }
             ToolbarItemGroup(placement: .primaryAction) {
+                Menu {
+                    Button("在 Finder 中打开") { appState.openInFinder() }
+                    Button("在终端中打开") { appState.openInTerminal() }
+                    ForEach(appState.installedEditors) { tool in
+                        Button(tool.name) { appState.openInEditor(tool: tool) }
+                    }
+                } label: {
+                    Image(systemName: "chevron.left.forwardslash.chevron.right")
+                } primaryAction: { appState.openInEditor() }
+                .help("在默认编辑器中打开")
                 Button {
                     Task { await appState.fetchRepo() }
                 } label: {

@@ -193,29 +193,29 @@ struct StashManagerView: View {
             HStack {
                 Text(stash.id)
                     .font(.system(size: 11, weight: .bold, design: .monospaced))
-                    .foregroundStyle(isSelected ? .white : .blue)
+                    .foregroundStyle(.blue)
                 if !stash.branchName.isEmpty {
                     Text(stash.branchName)
                         .font(.system(size: 10.5, weight: .medium))
-                        .foregroundStyle(isSelected ? Color.white.opacity(0.85) : .secondary)
+                        .foregroundStyle(.secondary)
                         .lineLimit(1)
                 }
                 Spacer()
                 GitTime(stash.relativeDate)
                     .font(.system(size: 10.5))
-                    .foregroundStyle(isSelected ? Color.white.opacity(0.8) : .secondary)
+                    .foregroundStyle(.secondary)
             }
 
             Text(stash.message)
                 .font(.system(size: 12.5, weight: isSelected ? .semibold : .regular))
-                .foregroundStyle(isSelected ? .white : .primary)
+                .foregroundStyle(.primary)
                 .lineLimit(2)
         }
         .padding(9)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
             RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(isSelected ? Color.accentColor : Color(nsColor: .windowBackgroundColor))
+                .fill(isSelected ? GitLiteTheme.selection : Color(nsColor: .windowBackgroundColor))
         )
         .overlay(
             RoundedRectangle(cornerRadius: 8, style: .continuous)

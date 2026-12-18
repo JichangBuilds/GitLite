@@ -2,6 +2,11 @@ import GitLiteCore
 import SwiftUI
 
 enum GitLiteTheme {
+    static let selection = Color.accentColor.opacity(0.14)
+    static let neutral = Color.secondary
+    static let push = Color.blue
+    static let pull = Color.mint
+    static let warning = Color.red
     // Crisp, distinct Commit Graph lane colors tuned for both Light & Dark macOS Sequoia
     static let graphColors: [Color] = [
         Color(red: 0.16, green: 0.52, blue: 0.96), // Blue (main)

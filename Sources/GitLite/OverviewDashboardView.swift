@@ -275,7 +275,7 @@ struct OverviewDashboardView: View {
                     }
                 }
 
-                Text(value)
+                Text(value).monospacedDigit()
                     .font(.system(size: 22, weight: .bold, design: .rounded))
                     .foregroundStyle(.primary)
 
@@ -328,7 +328,7 @@ struct OverviewDashboardView: View {
                     if let summary {
                         CompactBadge(
                             text: summary.branchName,
-                            color: summary.isDetachedHead ? .orange : .blue,
+                            color: summary.isDetachedHead ? GitLiteTheme.warning : GitLiteTheme.neutral,
                             icon: "arrow.triangle.branch"
                         )
 
@@ -336,7 +336,7 @@ struct OverviewDashboardView: View {
                             CompactBadge(text: "异常", color: .red, icon: "exclamationmark.triangle")
                                 .help(err)
                         } else if summary.isClean && !summary.needsPush && !summary.needsPull {
-                            CompactBadge(text: "已同步", color: .green, icon: "checkmark")
+                            CompactBadge(text: "已同步", color: GitLiteTheme.neutral, icon: "checkmark")
                         } else {
                             if summary.conflictedCount > 0 {
                                 CompactBadge(text: "冲突 \(summary.conflictedCount)", color: .pink, icon: "exclamationmark.triangle.fill")
@@ -345,13 +345,13 @@ struct OverviewDashboardView: View {
                                 CompactBadge(text: "未提交 \(summary.totalDirtyCount)", color: .orange, icon: "circle.fill")
                             }
                             if summary.ahead > 0 {
-                                CompactBadge(text: "待推送 ↑\(summary.ahead)", color: .indigo)
+                                CompactBadge(text: "待推送 ↑\(summary.ahead)", color: GitLiteTheme.push)
                             }
                             if summary.behind > 0 {
-                                CompactBadge(text: "待拉取 ↓\(summary.behind)", color: .green)
+                                CompactBadge(text: "待拉取 ↓\(summary.behind)", color: GitLiteTheme.pull)
                             }
                             if summary.stashCount > 0 {
-                                CompactBadge(text: "储藏 \(summary.stashCount)", color: .teal, icon: "tray")
+                                CompactBadge(text: "储藏 \(summary.stashCount)", color: GitLiteTheme.neutral, icon: "tray")
                             }
                         }
                     } else {

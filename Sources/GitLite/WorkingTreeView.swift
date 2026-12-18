@@ -430,15 +430,15 @@ private struct FileChangeRowView: View {
             FileStatusBadge(status: file.status)
 
             VStack(alignment: .leading, spacing: 1) {
-                Text(file.fileName)
-                    .font(.system(size: 12, weight: isSelected ? .semibold : .regular))
-                    .foregroundStyle(isSelected ? .white : .primary)
+                Text(file.originalPath.map { "\(($0 as NSString).lastPathComponent) → \(file.fileName)" } ?? file.fileName)
+                    .font(.system(size: 12.5, weight: isSelected ? .semibold : .medium))
+                    .foregroundStyle(.primary)
                     .lineLimit(1)
 
                 if !file.directoryPath.isEmpty {
                     Text(file.directoryPath)
                         .font(.system(size: 10.5))
-                        .foregroundStyle(isSelected ? Color.white.opacity(0.8) : .secondary)
+                        .foregroundStyle(.secondary)
                         .lineLimit(1)
                         .truncationMode(.head)
                 }
@@ -452,7 +452,7 @@ private struct FileChangeRowView: View {
                         Button(action: onDiscard) {
                             Image(systemName: "arrow.uturn.backward")
                                 .font(.system(size: 10.5, weight: .semibold))
-                                .foregroundStyle(isSelected ? .white : .red)
+                                .foregroundStyle(.red)
                         }
                         .buttonStyle(.plain)
                         .help(file.isUntracked ? "移到废纸篓" : "丢弃更改")
@@ -461,7 +461,7 @@ private struct FileChangeRowView: View {
                     Button(action: onPrimaryAction) {
                         Image(systemName: file.isStaged ? "minus.circle.fill" : "plus.circle.fill")
                             .font(.system(size: 12.5))
-                            .foregroundStyle(isSelected ? .white : (file.isStaged ? .orange : .green))
+                            .foregroundStyle((file.isStaged ? .orange : .green))
                     }
                     .buttonStyle(.plain)
                     .help(file.isStaged ? "取消暂存" : "暂存文件")
@@ -472,7 +472,7 @@ private struct FileChangeRowView: View {
         .padding(.vertical, 5)
         .background(
             RoundedRectangle(cornerRadius: 6, style: .continuous)
-                .fill(isSelected ? Color.accentColor : (isHovering ? Color.primary.opacity(0.05) : .clear))
+                .fill(isSelected ? GitLiteTheme.selection : (isHovering ? Color.primary.opacity(0.05) : .clear))
                 .padding(.horizontal, 4)
         )
         .contentShape(Rectangle())
