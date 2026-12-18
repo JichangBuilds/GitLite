@@ -772,7 +772,7 @@ public final class AppState {
         }
     }
 
-    public func performCommit(stageAllFirst: Bool = false) async {
+    public func performCommit(stageAllFirst: Bool = false, push: Bool = false) async {
         guard let repoPath = activeRepositoryPath else { return }
         let summaryLine = commitSummaryText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !summaryLine.isEmpty else {
@@ -791,7 +791,64 @@ public final class AppState {
             _ = try await self.gitService.commit(at: repoPath, message: fullMessage, amend: isAmend)
             if self.drafts[repoPath] == submitted { self.drafts[repoPath] = nil }
             await self.refreshActiveRepository(reloadAllTabs: false)
+            if push {
+                await self.pushAfterCommit(repoPath)
+                return
+            }
             self.showToast(.success, isAmend ? "已修正上次提交" : "提交成功：\(summaryLine)")
+        }
+    }
+
+    private func pushAfterCommit(_ path: String) async {
+        do {
+            let status = try await gitService.fetchStatus(at: path)
+            try await gitService.push(at: path, setUpstream: status.summary.upstream == nil)
+            summaries[path] = await gitService.fetchSummary(at: path)
+            if activeRepositoryPath == path { await refreshActiveRepository() }
+            showToast(.success, "提交并推送成功")
+        } catch {
+            showToast(.error, "本地已提交，推送失败，请勿重复提交", detail: error.localizedDescription)
+        }
+    }
+
+    func undoCommit() async {
+        guard let path = activeRepositoryPath, let summary = activeSummary,
+              !summary.hasSpecialOperation, !summary.isDetachedHead,
+              confirm("撤回 \(summary.lastCommitHash ?? "HEAD")？", "软重置会保留暂存内容并替换当前草稿。若已推送，远程仍保留此提交。") else { return }
+        await runGitAction(path, "正在撤回…") {
+            let current = try await self.gitService.fetchStatus(at: path).summary
+            guard current.lastCommitHash == summary.lastCommitHash, current.branchName == summary.branchName else {
+                throw GitError.fileOperationFailed("分支已变化，请刷新重试")
+            }
+            let message = try await self.gitService.undoLast(at: path)
+            self.drafts[path] = Draft(summary: message.summary, body: message.body)
+            await self.refreshActiveRepository()
+        }
+    }
+
+    func resolve(_ file: FileChange, ours: Bool) async {
+        guard let path = activeRepositoryPath,
+              confirm("采用\(ours ? "当前" : "传入")版本并暂存？", "将覆盖 \(file.path) 的手动编辑。变基期间 ours 是变基目标，theirs 是正在重放的提交。") else { return }
+        await runGitAction(path, "正在解决冲突…") {
+            try await self.gitService.resolve(at: path, file: file, ours: ours)
+            await self.refreshActiveRepository()
+        }
+    }
+
+    func finishConflict(merge: Bool) async {
+        guard let path = activeRepositoryPath else { return }
+        await runGitAction(path, "正在继续…") {
+            let args = merge ? ["commit", "--no-edit"] : ["-c", "core.editor=true", "cherry-pick", "--continue"]
+            try await self.gitService.runner.runChecked(arguments: args, in: path)
+            await self.refreshActiveRepository()
+        }
+    }
+
+    func ignore(_ pattern: String) async {
+        guard let path = activeRepositoryPath, confirm("添加到 .gitignore？", pattern + "\n已跟踪的文件仍会继续跟踪。") else { return }
+        await runGitAction(path, "写入忽略规则…") {
+            try self.gitService.ignore(at: path, pattern: pattern)
+            await self.refreshActiveRepository()
         }
     }
 

@@ -125,7 +125,7 @@ struct WorkingTreeView: View {
                                 EmptyView()
                             }
                             ForEach(conflicted) { file in
-                                FileChangeRowView(
+                                FileChangeRowView(appState: appState,
                                     file: file,
                                     isSelected: appState.selectedFile?.id == file.id,
                                     onSelect: { Task { await appState.loadDiff(for: file) } },
@@ -163,7 +163,7 @@ struct WorkingTreeView: View {
                                     .padding(.vertical, 8)
                             } else {
                                 ForEach(staged) { file in
-                                    FileChangeRowView(
+                                    FileChangeRowView(appState: appState,
                                         file: file,
                                         isSelected: appState.selectedFile?.id == file.id,
                                         onSelect: { Task { await appState.loadDiff(for: file) } },
@@ -204,7 +204,7 @@ struct WorkingTreeView: View {
                                     .padding(.vertical, 8)
                             } else {
                                 ForEach(unstaged) { file in
-                                    FileChangeRowView(
+                                    FileChangeRowView(appState: appState,
                                         file: file,
                                         isSelected: appState.selectedFile?.id == file.id,
                                         onSelect: { Task { await appState.loadDiff(for: file) } },
@@ -237,6 +237,11 @@ struct WorkingTreeView: View {
             Text(summary.specialOperationLabel ?? "进行中操作")
                 .font(.system(size: 12, weight: .semibold))
             Spacer()
+            if summary.conflictedCount == 0 && (summary.isMerging || summary.isCherryPicking) {
+                Button(summary.isMerging ? "完成合并提交" : "继续拣选") {
+                    Task { await appState.finishConflict(merge: summary.isMerging) }
+                }.controlSize(.small).buttonStyle(.borderedProminent)
+            }
             if summary.isMerging {
                 Button("中止合并") {
                     Task { await appState.abortMerge() }
@@ -351,6 +356,34 @@ struct WorkingTreeView: View {
             }
 
             HStack(spacing: 8) {
+                Menu {
+                    Button("撤回上次提交…") { Task { await appState.undoCommit() } }
+                        .disabled(appState.activeSummary?.lastCommitHash == nil)
+                    ForEach(["feat", "fix", "docs", "refactor", "chore"], id: \.self) { prefix in
+                        Button(prefix + ":") { appState.commitSummaryText = prefix + ": " + appState.commitSummaryText }
+                    }
+                    Button("复用最近提交…") {
+                        Task {
+                            guard let path = appState.activeRepositoryPath else { return }
+                            do {
+                                let list = try await appState.gitService.fetchCommits(at: path, limit: 5, allBranches: false)
+                                guard appState.activeRepositoryPath == path else { return }
+                                let alert = NSAlert()
+                                alert.messageText = "复用提交说明"
+                                let picker = NSPopUpButton(frame: NSRect(x: 0, y: 0, width: 360, height: 26))
+                                for commit in list { picker.addItem(withTitle: commit.shortHash + " " + commit.subject) }
+                                alert.accessoryView = picker
+                                alert.addButton(withTitle: "使用")
+                                alert.addButton(withTitle: "取消")
+                                if alert.runModal() == .alertFirstButtonReturn, list.indices.contains(picker.indexOfSelectedItem) {
+                                    let item = list[picker.indexOfSelectedItem]
+                                    appState.commitSummaryText = item.subject
+                                    appState.commitBodyText = item.body
+                                }
+                            } catch { appState.handleError(error) }
+                        }
+                    }
+                } label: { Image(systemName: "ellipsis.circle") }.fixedSize()
                 Toggle("修正上次 (Amend)", isOn: $appState.commitAmend)
                     .toggleStyle(.checkbox)
                     .font(.system(size: 11.5))
@@ -370,6 +403,11 @@ struct WorkingTreeView: View {
             }
 
             HStack(spacing: 6) {
+                Button {
+                    Task { await appState.performCommit(stageAllFirst: canStageAllAndCommit, push: true) }
+                } label: { Image(systemName: "arrow.up.circle.fill") }
+                .help("提交并推送 ⇧⌘↩").keyboardShortcut(.return, modifiers: [.command, .shift])
+                .disabled(!canStageAllAndCommit && !canCommitDirectly)
                 if canStageAllAndCommit {
                     Button {
                         Task { await appState.performCommit(stageAllFirst: true) }
@@ -415,6 +453,7 @@ struct WorkingTreeView: View {
 }
 
 private struct FileChangeRowView: View {
+    let appState: AppState
     let file: FileChange
     let isSelected: Bool
     let onSelect: () -> Void
@@ -484,6 +523,15 @@ private struct FileChangeRowView: View {
                 Button(file.isUntracked ? "移到废纸篓..." : "丢弃更改...", role: .destructive, action: onDiscard)
             }
             Divider()
+            Menu("添加到 .gitignore") {
+                let escaped = file.path.reduce("") { $0 + ("\\*?[] ".contains($1) ? "\\" : "") + String($1) }
+                Button("此文件") { Task { await appState.ignore("/" + escaped) } }
+                let ext = (escaped as NSString).pathExtension
+                if !ext.isEmpty { Button("*." + ext) { Task { await appState.ignore("*." + ext) } } }
+                if escaped.contains("/") {
+                    Button("所在目录") { Task { await appState.ignore("/" + (escaped as NSString).deletingLastPathComponent + "/") } }
+                }
+            }
             Button("复制相对路径") {
                 ExternalToolsService.copyToPasteboard(file.path)
             }

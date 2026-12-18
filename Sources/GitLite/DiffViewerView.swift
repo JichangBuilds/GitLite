@@ -25,6 +25,14 @@ struct DiffViewerView: View {
     var body: some View {
         VStack(spacing: 0) {
             if let diff = fileDiff {
+                if let file = fileChange, file.isConflicted {
+                    HStack {
+                        Button("采用当前") { Task { await appState.resolve(file, ours: true) } }
+                        Button("采用传入") { Task { await appState.resolve(file, ours: false) } }
+                        Button("编辑器解决") { appState.openInEditor(path: (repoPath ?? "") + "/" + file.path) }
+                        Button("标记为已解决") { Task { await appState.stageFile(file) } }
+                    }.controlSize(.small).padding(6)
+                }
                 diffHeaderBar(for: diff)
                 Divider()
 

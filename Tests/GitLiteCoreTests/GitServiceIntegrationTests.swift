@@ -70,6 +70,12 @@ struct GitServiceIntegrationTests {
         try await service.stageAll(at: repo.path)
         _ = try await service.commit(at: repo.path, message: "重命名")
         let renamed = try await service.fetchCommitFiles(at: repo.path, hash: "HEAD")
+        let undone = try await service.undoLast(at: repo.path)
+        #expect(undone.summary == "重命名")
+        try service.ignore(at: repo.path, pattern: "*.tmp")
+        try service.ignore(at: repo.path, pattern: "*.tmp")
+        let rules = try String(contentsOf: repo.appendingPathComponent(".gitignore"), encoding: .utf8)
+        #expect(rules == "*.tmp\n")
         #expect(renamed.first?.oldPath == "中文 笔记.md")
         #expect(renamed.first?.path == destination && renamed.first?.additions == 1)
     }
@@ -161,6 +167,9 @@ struct GitServiceIntegrationTests {
         #expect(conflictStatus.conflicted[0].path == "shared.txt")
 
         // Abort merge restores clean state
+        try await service.resolve(at: repo.path, file: conflictStatus.conflicted[0], ours: true)
+        let resolved = try await service.fetchStatus(at: repo.path)
+        #expect(resolved.conflicted.isEmpty)
         try await service.abortMerge(at: repo.path)
         let cleanStatus = try await service.fetchStatus(at: repo.path)
         #expect(!cleanStatus.summary.isMerging)

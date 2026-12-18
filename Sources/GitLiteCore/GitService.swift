@@ -301,6 +301,30 @@ public final class GitService: Sendable {
         )
     }
 
+    public func resolve(at path: String, file: FileChange, ours: Bool) async throws {
+        guard file.isConflicted else { return }
+        try await runner.runChecked(arguments: ["checkout", ours ? "--ours" : "--theirs", "--", file.path], in: path)
+        try await stageFile(at: path, path: file.path)
+    }
+
+    public func undoLast(at path: String) async throws -> (summary: String, body: String) {
+        let message = try await lastMessage(at: path)
+        try await runner.runChecked(arguments: ["reset", "--soft", "HEAD~1"], in: path)
+        return message
+    }
+
+    public func ignore(at path: String, pattern: String) throws {
+        let url = URL(fileURLWithPath: path).appendingPathComponent(".gitignore")
+        guard !pattern.contains("\n"), !pattern.contains("\r"),
+              (try? FileManager.default.destinationOfSymbolicLink(atPath: url.path)) == nil else {
+            throw GitError.fileOperationFailed("无法安全写入此忽略规则")
+        }
+        var text = FileManager.default.fileExists(atPath: url.path) ? try String(contentsOf: url, encoding: .utf8) : ""
+        if text.split(separator: "\n").contains(Substring(pattern)) { return }
+        if !text.isEmpty && !text.hasSuffix("\n") { text += "\n" }
+        try (text + pattern + "\n").write(to: url, atomically: true, encoding: .utf8)
+    }
+
     // MARK: - Commit & Sync
 
     public func commit(at repoPath: String, message: String, amend: Bool = false) async throws -> String {
