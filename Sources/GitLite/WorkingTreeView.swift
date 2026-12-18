@@ -113,7 +113,12 @@ struct WorkingTreeView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .padding()
             } else {
-                ScrollView {
+                KeyboardList(items: conflicted + (showStagedSection ? staged : []) + (showUnstagedSection ? unstaged : []), selected: appState.selectedFile, select: { item in Task { await appState.loadDiff(for: item) } }, space: { file in
+                    Task {
+                        if file.isStaged { await appState.unstageFile(file) }
+                        else if !file.isConflicted { await appState.stageFile(file) }
+                    }
+                }) {
                     LazyVStack(alignment: .leading, spacing: 0) {
                         if !conflicted.isEmpty {
                             sectionHeader(

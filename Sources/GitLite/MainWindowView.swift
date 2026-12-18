@@ -4,6 +4,10 @@ import UniformTypeIdentifiers
 
 struct MainWindowView: View {
     @Bindable var appState: AppState
+    @State private var branchQuery = ""
+    @State private var includeRemote = false
+    @State private var cursor = 0
+    @FocusState private var searchingBranch: Bool
     @State private var showBranchPopover = false
     @State private var isDropTargeted = false
 
@@ -328,7 +332,9 @@ struct MainWindowView: View {
     }
 
     private var branchQuickSwitchPopover: some View {
-        let localBranches = appState.branches.filter { !$0.isRemote }
+        let localBranches = appState.branches.filter {
+            (includeRemote || !$0.isRemote) && (branchQuery.isEmpty || $0.name.localizedCaseInsensitiveContains(branchQuery))
+        }
         return VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Text("快速切换分支")
@@ -347,7 +353,22 @@ struct MainWindowView: View {
 
             Divider()
 
-            ScrollView {
+            TextField("搜索分支", text: $branchQuery)
+                .focused($searchingBranch)
+                .onAppear { cursor = 0; searchingBranch = true }
+                .onChange(of: branchQuery) { cursor = 0 }
+                .onChange(of: includeRemote) { cursor = 0 }
+                .onKeyPress(.upArrow) { cursor = max(0, cursor - 1); return .handled }
+                .onKeyPress(.downArrow) { cursor = max(0, min(localBranches.count - 1, cursor + 1)); return .handled }
+                .onSubmit {
+                    guard localBranches.indices.contains(cursor) else { return }
+                    let branch = localBranches[cursor]
+                    showBranchPopover = false
+                    if !branch.isCurrent { Task { await appState.checkoutBranch(branch) } }
+                }
+            Toggle("包含远程分支", isOn: $includeRemote)
+            ScrollViewReader { proxy in
+              ScrollView {
                 VStack(alignment: .leading, spacing: 2) {
                     ForEach(localBranches) { branch in
                         Button {
@@ -381,8 +402,13 @@ struct MainWindowView: View {
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
+                        .background(localBranches.indices.contains(cursor) && branch.id == localBranches[cursor].id ? GitLiteTheme.selection : .clear)
                     }
                 }
+              }
+              .onChange(of: cursor) {
+                  if localBranches.indices.contains(cursor) { proxy.scrollTo(localBranches[cursor].id) }
+              }
             }
             .frame(maxHeight: 240)
         }

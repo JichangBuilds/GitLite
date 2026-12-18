@@ -853,7 +853,7 @@ public final class AppState {
     }
 
     /// Quick commit directly from MenuBar popover for any repo path.
-    public func quickCommit(at repoPath: String, message: String) async -> Bool {
+    public func quickCommit(at repoPath: String, message: String, push: Bool = false) async -> Bool {
         let trimmed = message.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
             showToast(.error, "请输入提交说明")
@@ -869,6 +869,7 @@ public final class AppState {
             if activeRepositoryPath == repoPath {
                 await refreshActiveRepository(reloadAllTabs: false)
             }
+            if push { await pushAfterCommit(repoPath); return true }
             showToast(.success, "已快速提交到 \(URL(fileURLWithPath: repoPath).lastPathComponent)")
             return true
         } catch {

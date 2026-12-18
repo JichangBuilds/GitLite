@@ -35,7 +35,7 @@ struct StashManagerView: View {
                         description: Text("点击上方“新建储藏”可临时保存工作区改动以便切换分支。")
                     )
                 } else {
-                    ScrollView {
+                    KeyboardList(items: appState.stashes, selected: appState.selectedStash, select: { item in Task { await appState.selectStash(item) } }) {
                         LazyVStack(spacing: 4) {
                             ForEach(appState.stashes) { stash in
                                 stashRow(stash)

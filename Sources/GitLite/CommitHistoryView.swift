@@ -116,7 +116,7 @@ struct CommitHistoryView: View {
                 )
             } else {
                 let graphColumnWidth = CGFloat(maxGraphLanes) * 16 + 18
-                ScrollView {
+                KeyboardList(items: appState.commits, selected: appState.selectedCommit, select: { item in Task { await appState.selectCommit(item) } }) {
                     LazyVStack(spacing: 0) {
                         ForEach(appState.graphRows) { row in
                             CommitGraphRowView(

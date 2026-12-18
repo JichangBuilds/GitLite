@@ -14,7 +14,9 @@ struct MenuBarPopoverView: View {
     @Environment(\.openWindow) private var openWindow
     @Environment(\.openSettings) private var openSettings
 
-    @State private var filter: QuickFilter = .all
+    @FocusState private var composing: Bool
+    @State private var preview = ""
+    @AppStorage("quickFilter") private var filter: QuickFilter = .all
     @State private var quickCommitRepoPath: String?
     @State private var quickCommitMessage: String = ""
 
@@ -155,6 +157,14 @@ struct MenuBarPopoverView: View {
                     Image(systemName: toast.kind == .error ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
                         .foregroundStyle(toast.kind == .error ? .red : .green)
                         .font(.system(size: 11))
+                    if let detail = toast.detail {
+                        Button("详情") {
+                            let alert = NSAlert()
+                            alert.messageText = toast.title
+                            alert.informativeText = detail
+                            alert.runModal()
+                        }
+                    }
                     Text(toast.title)
                         .font(.system(size: 11))
                         .lineLimit(2)
@@ -343,14 +353,28 @@ struct MenuBarPopoverView: View {
             }
 
             if isQuickCommitting {
+                DisclosureGroup("查看将暂存的文件") {
+                    ScrollView { Text(preview).font(.caption).textSelection(.enabled) }.frame(maxHeight: 95)
+                }.task(id: repo.path) {
+                    preview = "加载中…"
+                    do {
+                        let status = try await appState.gitService.fetchStatus(at: repo.path)
+                        guard !Task.isCancelled else { return }
+                        preview = Set((status.staged + status.unstaged + status.conflicted).map(\.path)).sorted().joined(separator: "\n")
+                    } catch { preview = error.localizedDescription }
+                }
                 HStack(spacing: 6) {
                     TextField("快速提交说明（将暂存全部改动）...", text: $quickCommitMessage)
+                        .focused($composing).onAppear { composing = true }
                         .textFieldStyle(.roundedBorder)
                         .font(.system(size: 11.5))
                         .onSubmit {
                             submitQuickCommit(for: repo.path)
                         }
 
+                    Button("提交并推送") { submitQuickCommit(for: repo.path, push: true) }
+                        .keyboardShortcut(.return, modifiers: [.command, .shift]).controlSize(.small)
+                        .disabled(quickCommitMessage.isEmpty)
                     Button("提交") {
                         submitQuickCommit(for: repo.path)
                     }
@@ -370,11 +394,11 @@ struct MenuBarPopoverView: View {
         )
     }
 
-    private func submitQuickCommit(for repoPath: String) {
+    private func submitQuickCommit(for repoPath: String, push: Bool = false) {
         let msg = quickCommitMessage
         Task {
-            let ok = await appState.quickCommit(at: repoPath, message: msg)
-            if ok {
+            let ok = await appState.quickCommit(at: repoPath, message: msg, push: push)
+            if ok && quickCommitRepoPath == repoPath && quickCommitMessage == msg {
                 quickCommitMessage = ""
                 quickCommitRepoPath = nil
             }
