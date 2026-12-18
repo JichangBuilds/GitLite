@@ -769,6 +769,15 @@ public final class AppState {
         }
     }
 
+    func applyLines(_ diff: FileDiff, _ hunk: DiffHunk, _ ids: Set<Int>, _ action: GitService.LineAction) async {
+        guard let path = activeRepositoryPath, selectedFileDiff == diff, !ignoreSpace else { return }
+        if action == .discard && !confirm("丢弃所选行？", diff.filePath + " 中的所选改动将无法恢复。") { return }
+        await runGitAction(path, "应用所选行…") {
+            try await self.gitService.applyLines(at: path, diff: diff, hunk: hunk, ids: ids, action: action)
+            await self.refreshActiveRepository()
+        }
+    }
+
     public func stageHunk(_ hunk: DiffHunk) async {
         guard let repoPath = activeRepositoryPath, let fileDiff = selectedFileDiff else { return }
         await runGitAction(repoPath, "正在暂存代码块...") {

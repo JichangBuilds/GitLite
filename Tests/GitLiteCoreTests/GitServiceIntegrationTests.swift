@@ -20,6 +20,35 @@ struct GitServiceIntegrationTests {
         try await runner.runChecked(arguments: ["config", "user.email", "tester@gitlite.local"], in: dir.path)
     }
 
+    @Test func selectedLinesRoundTrip() async throws {
+        let repo = try makeTempDir(prefix: "lines")
+        defer { try? FileManager.default.removeItem(at: repo) }
+        try await initRepo(at: repo)
+        let url = repo.appendingPathComponent("a.txt")
+        try "one\nold\nthree\n".write(to: url, atomically: true, encoding: .utf8)
+        try await service.stageAll(at: repo.path)
+        _ = try await service.commit(at: repo.path, message: "start")
+        try "one\nnew\ndebug\nthree\n".write(to: url, atomically: true, encoding: .utf8)
+        let status = try await service.fetchStatus(at: repo.path)
+        let diff = try await service.fetchDiff(at: repo.path, file: status.unstaged[0])
+        let hunk = try #require(diff.hunks.first)
+        let ids = Set(hunk.lines.filter { ["old", "new"].contains($0.content) }.map(\.id))
+        try await service.applyLines(at: repo.path, diff: diff, hunk: hunk, ids: ids, action: .stage)
+        let staged = try await runner.runChecked(arguments: ["show", ":a.txt"], in: repo.path)
+        #expect(staged == "one\nnew\nthree\n")
+        let middle = try await service.fetchStatus(at: repo.path)
+        let cached = try await service.fetchDiff(at: repo.path, file: middle.staged[0])
+        let block = try #require(cached.hunks.first)
+        let addition = try #require(block.lines.first { $0.kind == .addition })
+        try await service.applyLines(at: repo.path, diff: cached, hunk: block, ids: [addition.id], action: .unstage)
+        let index = try await runner.runChecked(arguments: ["show", ":a.txt"], in: repo.path)
+        #expect(index == "one\nthree\n")
+        let debug = try #require(hunk.lines.first { $0.content == "debug" })
+        try await service.applyLines(at: repo.path, diff: diff, hunk: hunk, ids: [debug.id], action: .discard)
+        let text = try String(contentsOf: url, encoding: .utf8)
+        #expect(text == "one\nnew\nthree\n")
+    }
+
     @Test func literalBatch() async throws {
         let repo = try makeTempDir(prefix: "batch")
         defer { try? FileManager.default.removeItem(at: repo) }

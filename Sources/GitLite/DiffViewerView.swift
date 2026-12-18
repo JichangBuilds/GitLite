@@ -118,7 +118,8 @@ struct DiffViewerView: View {
                                 allowHunkActions: allowHunkActions && !appState.ignoreSpace && !(fileChange?.isConflicted ?? false),
                                 onStageHunk: { onStageHunk?(hunk) },
                                 onUnstageHunk: { onUnstageHunk?(hunk) },
-                                onRequestDiscardHunk: { hunkPendingDiscard = hunk }, search: search
+                                onRequestDiscardHunk: { hunkPendingDiscard = hunk }, search: search,
+                                apply: { ids, action in Task { await appState.applyLines(diff, hunk, ids, action) } }
                             ).id(hunk.id)
                         }
                     }.frame(width: wrap ? geometry.size.width : width, alignment: .leading)
@@ -243,6 +244,8 @@ struct DiffHunkCardView: View {
     let onUnstageHunk: () -> Void
     let onRequestDiscardHunk: () -> Void
     var search = ""
+    var apply: ((Set<Int>, GitService.LineAction) -> Void)?
+    @State private var checked = Set<Int>()
     @State private var hovering = false
 
     var body: some View {
@@ -300,6 +303,18 @@ struct DiffHunkCardView: View {
 
             Divider()
 
+            if allowHunkActions && !checked.isEmpty {
+                HStack {
+                    Button(isStaged ? "取消暂存所选 \(checked.count) 行" : "暂存所选 \(checked.count) 行") {
+                        apply?(checked, isStaged ? .unstage : .stage)
+                        checked = []
+                    }
+                    if !isStaged {
+                        Button("丢弃所选行…") { apply?(checked, .discard); checked = [] }
+                    }
+                    Button("清空选择") { checked = [] }
+                }.controlSize(.small).padding(4)
+            }
             // Diff Lines
             if viewMode == .unified {
                 unifiedLinesView
@@ -307,6 +322,7 @@ struct DiffHunkCardView: View {
                 splitLinesView
             }
         }
+        .onChange(of: hunk) { checked = [] }
         .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 8, style: .continuous)
@@ -317,13 +333,13 @@ struct DiffHunkCardView: View {
     private var unifiedLinesView: some View {
         let pairs = hunk.pairedLines
         return ForEach(hunk.lines) { line in
-            UnifiedDiffLineRow(line: line, other: pairs[line.id], search: search)
+            UnifiedDiffLineRow(line: line, other: pairs[line.id], search: search, checked: allowHunkActions ? $checked : nil)
         }.textSelection(.enabled)
     }
 
     private var splitLinesView: some View {
         ForEach(hunk.splitRows) { row in
-            SplitDiffLineRow(row: row, search: search)
+            SplitDiffLineRow(row: row, search: search, checked: allowHunkActions ? $checked : nil)
         }.textSelection(.enabled)
     }
 }
@@ -332,6 +348,7 @@ private struct UnifiedDiffLineRow: View {
     let line: DiffLine
     let other: DiffLine?
     let search: String
+    let checked: Binding<Set<Int>>?
 
     private var rowBackground: Color {
         switch line.kind {
@@ -369,6 +386,7 @@ private struct UnifiedDiffLineRow: View {
 
     var body: some View {
         HStack(spacing: 0) {
+            LineCheck(line: line, checked: checked)
             Text(line.oldLineNumber.map(String.init) ?? "")
                 .frame(width: 42, alignment: .trailing)
                 .padding(.trailing, 6)
@@ -404,6 +422,7 @@ private struct UnifiedDiffLineRow: View {
 private struct SplitDiffLineRow: View {
     let row: SplitDiffRow
     let search: String
+    let checked: Binding<Set<Int>>?
 
     var body: some View {
         HStack(alignment: .top, spacing: 0) {
@@ -457,6 +476,7 @@ private struct SplitDiffLineRow: View {
             }()
 
             HStack(alignment: .top, spacing: 0) {
+                LineCheck(line: line, checked: checked)
                 Text(lineNum.map(String.init) ?? "")
                     .frame(width: 38, alignment: .trailing)
                     .padding(.trailing, 6)
@@ -487,6 +507,23 @@ private struct SplitDiffLineRow: View {
             }
             .padding(.vertical, 1.5)
             .background(GitLiteTheme.diffEmptyFiller)
+        }
+    }
+}
+
+private struct LineCheck: View {
+    let line: DiffLine
+    let checked: Binding<Set<Int>>?
+    var body: some View {
+        if let checked {
+            Group {
+                if line.kind == .deletion || line.kind == .addition {
+                    Toggle("选择此行", isOn: Binding(
+                        get: { checked.wrappedValue.contains(line.id) },
+                        set: { if $0 { checked.wrappedValue.insert(line.id) } else { checked.wrappedValue.remove(line.id) } }
+                    )).labelsHidden().toggleStyle(.checkbox).controlSize(.mini)
+                } else { Color.clear }
+            }.frame(width: 18, height: 14)
         }
     }
 }
