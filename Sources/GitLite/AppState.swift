@@ -1319,18 +1319,29 @@ public final class AppState {
         }
     }
 
-    public func createStash(message: String, includeUntracked: Bool) async {
+    public func createStash(message: String, includeUntracked: Bool, keepIndex: Bool = false) async {
         guard let repoPath = activeRepositoryPath else { return }
         await runGitAction(repoPath, "正在创建储藏 (Stash)...") {
-            try await self.gitService.createStash(at: repoPath, message: message, includeUntracked: includeUntracked)
+            try await self.gitService.createStash(at: repoPath, message: message, includeUntracked: includeUntracked, keepIndex: keepIndex)
             await self.refreshActiveRepository(reloadAllTabs: false)
             self.showToast(.success, "工作区改动已存入储藏")
+        }
+    }
+
+    func branchFromStash(_ entry: StashEntry) async {
+        guard let path = activeRepositoryPath, let name = prompt("新分支名称"), !name.hasPrefix("-"),
+              confirm("创建并切换到 \(name)？", "将应用 \(entry.id)，成功后移除此储藏。") else { return }
+        await runGitAction(path, "正在恢复储藏…") {
+            try await self.gitService.validateStash(at: path, entry: entry)
+            try await self.gitService.runner.runChecked(arguments: ["stash", "branch", name, entry.id], in: path)
+            await self.refreshActiveRepository()
         }
     }
 
     public func applyStash(_ stash: StashEntry) async {
         guard let repoPath = activeRepositoryPath else { return }
         await runGitAction(repoPath, "正在应用 \(stash.id)...") {
+            try await self.gitService.validateStash(at: repoPath, entry: stash)
             try await self.gitService.applyStash(at: repoPath, index: stash.index)
             await self.refreshActiveRepository(reloadAllTabs: false)
             self.showToast(.success, "已应用储藏 \(stash.id)")
@@ -1340,6 +1351,7 @@ public final class AppState {
     public func popStash(_ stash: StashEntry) async {
         guard let repoPath = activeRepositoryPath else { return }
         await runGitAction(repoPath, "正在弹出 \(stash.id)...") {
+            try await self.gitService.validateStash(at: repoPath, entry: stash)
             try await self.gitService.popStash(at: repoPath, index: stash.index)
             await self.refreshActiveRepository(reloadAllTabs: false)
             self.showToast(.success, "已弹出并恢复储藏 \(stash.id)")
@@ -1349,6 +1361,7 @@ public final class AppState {
     public func dropStash(_ stash: StashEntry) async {
         guard let repoPath = activeRepositoryPath else { return }
         await runGitAction(repoPath, "正在删除 \(stash.id)...") {
+            try await self.gitService.validateStash(at: repoPath, entry: stash)
             try await self.gitService.dropStash(at: repoPath, index: stash.index)
             await self.refreshActiveRepository(reloadAllTabs: false)
             self.showToast(.info, "已删除储藏 \(stash.id)")

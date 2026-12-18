@@ -109,6 +109,7 @@ struct NewStashSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     @State private var message = ""
+    @State private var keepIndex = false
     @State private var includeUntracked = true
 
     var body: some View {
@@ -123,6 +124,7 @@ struct NewStashSheet: View {
             TextField("储藏备注（可选，例如：登录页重构草稿）", text: $message)
                 .textFieldStyle(.roundedBorder)
 
+            Toggle("保留暂存区（--keep-index）", isOn: $keepIndex)
             Toggle("同时包含未跟踪的新文件 (--include-untracked)", isOn: $includeUntracked)
                 .toggleStyle(.checkbox)
 
@@ -135,7 +137,7 @@ struct NewStashSheet: View {
                     let untracked = includeUntracked
                     dismiss()
                     Task {
-                        await appState.createStash(message: msg, includeUntracked: untracked)
+                        await appState.createStash(message: msg, includeUntracked: untracked, keepIndex: keepIndex)
                     }
                 }
                 .buttonStyle(.borderedProminent)

@@ -3,6 +3,7 @@ import SwiftUI
 
 struct StashManagerView: View {
     @Bindable var appState: AppState
+    @State private var filePath = ""
     @State private var stashPendingDrop: StashEntry?
 
     var body: some View {
@@ -120,44 +121,20 @@ struct StashManagerView: View {
                             description: Text("该储藏可能为空或仅包含二进制变更。")
                         )
                     } else {
+                        let diffs = appState.selectedStashDiffs
+                        Picker("文件", selection: $filePath) {
+                            Text("全部文件 (\(diffs.count))").tag("")
+                            ForEach(diffs) { diff in
+                                Text("\(diff.filePath)   +\(diff.totalAdditions) −\(diff.totalDeletions)").tag(diff.filePath)
+                            }
+                        }.padding(8).onChange(of: stash.hash) { filePath = "" }
                         ScrollView {
                             LazyVStack(alignment: .leading, spacing: 14) {
-                                ForEach(appState.selectedStashDiffs) { fileDiff in
-                                    VStack(alignment: .leading, spacing: 6) {
-                                        HStack(spacing: 8) {
-                                            Image(systemName: "doc.text")
-                                                .foregroundStyle(.secondary)
-                                            Text(fileDiff.filePath)
-                                                .font(.system(size: 12.5, weight: .semibold, design: .monospaced))
-                                            Spacer()
-                                            HStack(spacing: 4) {
-                                                if fileDiff.totalAdditions > 0 {
-                                                    Text("+\(fileDiff.totalAdditions)").foregroundStyle(.green)
-                                                }
-                                                if fileDiff.totalDeletions > 0 {
-                                                    Text("-\(fileDiff.totalDeletions)").foregroundStyle(.red)
-                                                }
-                                            }
-                                            .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                                        }
-
-                                        ForEach(fileDiff.hunks) { hunk in
-                                            DiffHunkCardView(
-                                                hunk: hunk,
-                                                viewMode: appState.preferences.diffViewMode,
-                                                isStaged: false,
-                                                allowHunkActions: false,
-                                                onStageHunk: {},
-                                                onUnstageHunk: {},
-                                                onRequestDiscardHunk: {}
-                                            )
-                                        }
-                                    }
+                                ForEach(diffs.filter { filePath.isEmpty || $0.filePath == filePath }) { file in
+                                    StashFilePreview(diff: file, mode: appState.preferences.diffViewMode)
                                 }
-                            }
-                            .padding(12)
+                            }.padding(12)
                         }
-                        .background(Color(nsColor: .textBackgroundColor))
                     }
                 } else {
                     ContentUnavailableView(
@@ -226,10 +203,33 @@ struct StashManagerView: View {
             Task { await appState.selectStash(stash) }
         }
         .contextMenu {
+            Button("从储藏创建分支…") { Task { await appState.branchFromStash(stash) } }
             Button("应用 (保留储藏)") { Task { await appState.applyStash(stash) } }
             Button("弹出 (应用并移除)") { Task { await appState.popStash(stash) } }
             Divider()
             Button("删除储藏...", role: .destructive) { stashPendingDrop = stash }
+        }
+    }
+}
+
+private struct StashFilePreview: View {
+    let diff: FileDiff
+    let mode: DiffViewMode
+    @State private var expanded: Bool
+    init(diff: FileDiff, mode: DiffViewMode) {
+        self.diff = diff
+        self.mode = mode
+        _expanded = State(initialValue: !diff.exceedsPreviewLimit)
+    }
+    var body: some View {
+        DisclosureGroup(isExpanded: $expanded) {
+            if diff.isBinary { Text("二进制文件") }
+            ForEach(diff.hunks) { hunk in
+                DiffHunkCardView(hunk: hunk, viewMode: mode, isStaged: false, allowHunkActions: false,
+                                 onStageHunk: {}, onUnstageHunk: {}, onRequestDiscardHunk: {})
+            }
+        } label: {
+            Text("\(diff.filePath)    +\(diff.totalAdditions) −\(diff.totalDeletions)").font(.system(.callout, design: .monospaced))
         }
     }
 }

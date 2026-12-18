@@ -589,8 +589,9 @@ public final class GitService: Sendable {
         return GitParsers.parseStashes(output)
     }
 
-    public func createStash(at repoPath: String, message: String = "", includeUntracked: Bool = true) async throws {
+    public func createStash(at repoPath: String, message: String = "", includeUntracked: Bool = true, keepIndex: Bool = false) async throws {
         var args = ["stash", "push"]
+        if keepIndex { args.append("--keep-index") }
         if includeUntracked {
             args.append("--include-untracked")
         }
@@ -599,6 +600,13 @@ public final class GitService: Sendable {
             args.append(contentsOf: ["-m", trimmed])
         }
         try await runner.runChecked(arguments: args, in: repoPath)
+    }
+
+    public func validateStash(at path: String, entry: StashEntry) async throws {
+        let ref = try await runner.runChecked(arguments: ["rev-parse", "--verify", entry.id], in: path)
+        guard ref.trimmingCharacters(in: .newlines) == entry.hash else {
+            throw GitError.fileOperationFailed("储藏列表已变化，请重新选择")
+        }
     }
 
     public func applyStash(at repoPath: String, index: Int) async throws {
