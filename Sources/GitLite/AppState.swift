@@ -762,6 +762,9 @@ public final class AppState {
             }
         } catch {
             guard !Task.isCancelled else { return }
+            workingStatus = nil
+            selectedFile = nil
+            selectedFileDiff = nil
             summaries[repoPath] = RepositorySummary(path: repoPath, branchName: "-", errorMessage: error.localizedDescription)
         }
 
@@ -834,7 +837,7 @@ public final class AppState {
     public func unstageFile(_ file: FileChange) async {
         guard let repoPath = activeRepositoryPath else { return }
         await runGitAction(repoPath, "正在取消暂存 \(file.fileName)...") {
-            try await self.gitService.unstageFile(at: repoPath, path: file.path)
+            try await self.gitService.changeIndex(at: repoPath, files: [file], stage: false)
             await self.refreshActiveRepository()
         }
     }
@@ -857,7 +860,8 @@ public final class AppState {
     }
 
     func applyLines(_ diff: FileDiff, _ hunk: DiffHunk, _ ids: Set<Int>, _ action: GitService.LineAction) async {
-        guard let path = activeRepositoryPath, selectedFileDiff == diff, !ignoreSpace else { return }
+        guard let path = activeRepositoryPath, selectedFileDiff == diff, diff.filePath == selectedFile?.path,
+              !ignoreSpace, (action == .unstage) == selectedFile?.isStaged else { return }
         if action == .discard && !confirm("丢弃所选行？", diff.filePath + " 中的所选改动将无法恢复。") { return }
         await runGitAction(path, "应用所选行…") {
             try await self.gitService.applyLines(at: path, diff: diff, hunk: hunk, ids: ids, action: action)
@@ -866,7 +870,8 @@ public final class AppState {
     }
 
     public func stageHunk(_ hunk: DiffHunk) async {
-        guard let repoPath = activeRepositoryPath, let fileDiff = selectedFileDiff else { return }
+        guard let repoPath = activeRepositoryPath, let fileDiff = selectedFileDiff,
+              !ignoreSpace, fileDiff.hunks.contains(hunk), fileDiff.filePath == selectedFile?.path else { return }
         await runGitAction(repoPath, "正在暂存代码块...") {
             try await self.gitService.stageHunk(at: repoPath, fileDiff: fileDiff, hunk: hunk)
             await self.refreshActiveRepository()
@@ -874,7 +879,8 @@ public final class AppState {
     }
 
     public func unstageHunk(_ hunk: DiffHunk) async {
-        guard let repoPath = activeRepositoryPath, let fileDiff = selectedFileDiff else { return }
+        guard let repoPath = activeRepositoryPath, let fileDiff = selectedFileDiff,
+              !ignoreSpace, fileDiff.hunks.contains(hunk), fileDiff.filePath == selectedFile?.path else { return }
         await runGitAction(repoPath, "正在取消暂存代码块...") {
             try await self.gitService.unstageHunk(at: repoPath, fileDiff: fileDiff, hunk: hunk)
             await self.refreshActiveRepository()
@@ -882,7 +888,8 @@ public final class AppState {
     }
 
     public func discardHunk(_ hunk: DiffHunk) async {
-        guard let repoPath = activeRepositoryPath, let fileDiff = selectedFileDiff else { return }
+        guard let repoPath = activeRepositoryPath, let fileDiff = selectedFileDiff,
+              !ignoreSpace, fileDiff.hunks.contains(hunk), fileDiff.filePath == selectedFile?.path else { return }
         await runGitAction(repoPath, "正在丢弃代码块...") {
             try await self.gitService.discardHunk(at: repoPath, fileDiff: fileDiff, hunk: hunk)
             await self.refreshActiveRepository()

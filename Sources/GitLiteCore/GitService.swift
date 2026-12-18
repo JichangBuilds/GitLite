@@ -183,11 +183,19 @@ public final class GitService: Sendable {
             if FileManager.default.fileExists(atPath: fullURL.path, isDirectory: &isDir), isDir.boolValue {
                 return FileDiff(filePath: file.path, isNewFile: true)
             }
+            let values = try fullURL.resourceValues(forKeys: [.fileSizeKey, .isSymbolicLinkKey, .isRegularFileKey])
+            if values.isSymbolicLink == true {
+                let target = try FileManager.default.destinationOfSymbolicLink(atPath: fullURL.path)
+                return GitParsers.buildUntrackedFileDiff(relativePath: file.path, data: Data(target.utf8))
+            }
+            if values.isRegularFile != true || (values.fileSize ?? 0) > 1_500_000 {
+                return FileDiff(filePath: file.path, isNewFile: true, isTruncated: true)
+            }
             let data = try Data(contentsOf: fullURL)
             return GitParsers.buildUntrackedFileDiff(relativePath: file.path, data: data)
         }
 
-        var args = ["diff", "--no-ext-diff", "--unified=\(context)"]
+        var args = ["--literal-pathspecs", "diff", "--no-ext-diff", "--unified=\(context)"]
         if ignoreSpace { args.append("-w") }
         if file.isStaged {
             args.append("--cached")
@@ -206,7 +214,7 @@ public final class GitService: Sendable {
     // MARK: - Staging, Unstaging, Discarding (File & Hunk level)
 
     public func stageFile(at repoPath: String, path: String) async throws {
-        try await runner.runChecked(arguments: ["add", "--", path], in: repoPath)
+        try await runner.runChecked(arguments: ["--literal-pathspecs", "add", "--", path], in: repoPath)
     }
 
     public func changeIndex(at path: String, files: [FileChange], stage: Bool) async throws {
@@ -225,11 +233,11 @@ public final class GitService: Sendable {
     }
 
     public func unstageFile(at repoPath: String, path: String) async throws {
-        let result = try await runner.run(arguments: ["reset", "-q", "HEAD", "--", path], in: repoPath)
+        let result = try await runner.run(arguments: ["--literal-pathspecs", "reset", "-q", "HEAD", "--", path], in: repoPath)
         if !result.succeeded {
             let lower = result.stderr.lowercased()
             if lower.contains("ambiguous argument 'head'") || lower.contains("unknown revision") || lower.contains("bad revision") {
-                try await runner.runChecked(arguments: ["rm", "--cached", "-f", "-r", "--", path], in: repoPath)
+                try await runner.runChecked(arguments: ["--literal-pathspecs", "rm", "--cached", "-f", "-r", "--", path], in: repoPath)
             } else {
                 throw GitError.commandFailed(command: "git reset HEAD", exitCode: result.exitCode, stderr: result.stderr)
             }
@@ -310,7 +318,7 @@ public final class GitService: Sendable {
 
     public func resolve(at path: String, file: FileChange, ours: Bool) async throws {
         guard file.isConflicted else { return }
-        try await runner.runChecked(arguments: ["checkout", ours ? "--ours" : "--theirs", "--", file.path], in: path)
+        try await runner.runChecked(arguments: ["--literal-pathspecs", "checkout", ours ? "--ours" : "--theirs", "--", file.path], in: path)
         try await stageFile(at: path, path: file.path)
     }
 
@@ -563,7 +571,7 @@ public final class GitService: Sendable {
 
     public func fetchCommitFileDiff(at repoPath: String, hash: String, filePath: String, ignoreSpace: Bool = false, context: Int = 3) async throws -> FileDiff {
         let output = try await runner.runChecked(
-            arguments: ["show", "--format=", "-m", "--first-parent", "--no-ext-diff", "--unified=\(context)"] + (ignoreSpace ? ["-w"] : []) + [hash, "--", filePath],
+            arguments: ["--literal-pathspecs", "show", "--format=", "-m", "--first-parent", "--no-ext-diff", "--unified=\(context)"] + (ignoreSpace ? ["-w"] : []) + [hash, "--", filePath],
             in: repoPath,
             timeoutSeconds: 15
         )

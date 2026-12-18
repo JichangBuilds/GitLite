@@ -74,6 +74,11 @@ struct GitServiceIntegrationTests {
         try await service.changeIndex(at: repo.path, files: status.staged, stage: false)
         let result = try await service.fetchStatus(at: repo.path)
         #expect(result.unstaged.count == 3)
+        try await service.stageFile(at: repo.path, path: "a*")
+        let single = try await service.fetchStatus(at: repo.path)
+        #expect(single.staged.map(\.path) == ["a*"])
+        let diff = try await service.fetchDiff(at: repo.path, file: single.staged[0])
+        #expect(diff.filePath == "a*")
     }
 
     @Test("未初始化分支（Unborn Branch）暂存、取消暂存与中文多行提交")
