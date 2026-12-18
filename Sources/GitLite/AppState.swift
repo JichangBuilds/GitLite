@@ -200,6 +200,18 @@ public final class AppState {
 
     private var toastDismissTask: Task<Void, Never>?
     private var autoFetchTask: Task<Void, Never>?
+    private var monitor: RepositoryMonitor?
+
+    private func monitorSelection() {
+        monitor?.stop()
+        monitor = nil
+        guard let path = activeRepositoryPath else { return }
+        monitor = RepositoryMonitor(path: path) { [weak self] in
+            guard let self, self.activeRepositoryPath == path, self.busyOperations[path] == nil else { return }
+            Task { await self.refreshActiveRepository() }
+        }
+    }
+
     private var activationObserver: NSObjectProtocol?
     private var searchDebounceTask: Task<Void, Never>?
 
@@ -212,6 +224,7 @@ public final class AppState {
         self.store = store
 
         loadInitialState()
+        monitorSelection()
         detectExternalTools()
         setupAppActivationObserver()
         restartAutoFetchLoop()
@@ -424,6 +437,7 @@ public final class AppState {
     }
 
     private func clearActiveRepoTransientState() {
+        monitorSelection()
         searchDebounceTask?.cancel()
         reads.values.forEach { $0.cancel() }
         reads.removeAll()

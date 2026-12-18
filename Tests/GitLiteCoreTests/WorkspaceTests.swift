@@ -14,6 +14,25 @@ struct WorkspaceTests {
         #expect(FileDiff(filePath: "large", rawText: String(repeating: "a", count: 1_000_001)).exceedsPreviewLimit)
     }
 
+    @Test func fileEvents() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        var count = 0
+        let monitor = RepositoryMonitor(path: folder.path) { count += 1 }
+        defer { monitor.stop() }
+        #expect(!RepositoryMonitor.relevant("/repo/.git/objects/ab/xyz"))
+        #expect(RepositoryMonitor.relevant("/repo/.git/refs/heads/main"))
+        for i in 0..<4 {
+            try Data([UInt8(i)]).write(to: folder.appendingPathComponent("test.txt"))
+        }
+        for _ in 0..<30 {
+            if count > 0 { break }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        #expect(count == 1)
+    }
+
     private func workspace() -> AppState {
         AppState(store: RepositoryStore(configURL: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)))
     }
