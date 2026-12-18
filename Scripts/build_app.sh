@@ -14,29 +14,30 @@ ICNS_FILE="${BUILD_DIR}/AppIcon.icns"
 cd "${ROOT_DIR}"
 
 echo "==> 1/5 编译 Release 二进制 (模式: ${BUILD_ARCH}, macOS ${MIN_MACOS}+)..."
-case "${BUILD_ARCH}" in
+# Recent SwiftPM builds may share the Release products directory across
+# different triples. Isolate each architecture before combining the slices.
+build_slice() {
+  local arch="$1"
+  local args=(-c release --triple "$arch-apple-macosx$MIN_MACOS" --scratch-path "$BUILD_DIR/slices/$arch")
+  swift build "${args[@]}" >&2 || return 1
+  local products
+  products="$(swift build "${args[@]}" --show-bin-path)"
+  lipo "$products/$APP_NAME" -verify_arch "$arch" || return 1
+  printf '%s' "$products/$APP_NAME"
+}
+
+case "$BUILD_ARCH" in
   universal)
-    echo "   -> [1/2] 编译 Apple Silicon (arm64-apple-macosx${MIN_MACOS})..."
-    swift build -c release --triple "arm64-apple-macosx${MIN_MACOS}"
-    ARM64_BIN="$(swift build -c release --triple "arm64-apple-macosx${MIN_MACOS}" --show-bin-path)/${APP_NAME}"
-
-    echo "   -> [2/2] 编译 Intel (x86_64-apple-macosx${MIN_MACOS})..."
-    swift build -c release --triple "x86_64-apple-macosx${MIN_MACOS}"
-    X86_BIN="$(swift build -c release --triple "x86_64-apple-macosx${MIN_MACOS}" --show-bin-path)/${APP_NAME}"
-
-    UNIVERSAL_DIR="${BUILD_DIR}/universal/release"
-    mkdir -p "${UNIVERSAL_DIR}"
-    BIN_PATH="${UNIVERSAL_DIR}/${APP_NAME}"
-    echo "   -> 使用 lipo 合并为通用二进制 (Universal Binary)..."
-    lipo -create "${ARM64_BIN}" "${X86_BIN}" -output "${BIN_PATH}"
+    ARM64_BIN="$(build_slice arm64)"
+    X86_BIN="$(build_slice x86_64)"
+    UNIVERSAL_DIR="$BUILD_DIR/universal/release"
+    mkdir -p "$UNIVERSAL_DIR"
+    BIN_PATH="$UNIVERSAL_DIR/$APP_NAME"
+    lipo -create "$ARM64_BIN" "$X86_BIN" -output "$BIN_PATH"
+    for arch in arm64 x86_64; do lipo "$BIN_PATH" -verify_arch "$arch"; done
     ;;
-  arm64)
-    swift build -c release --triple "arm64-apple-macosx${MIN_MACOS}"
-    BIN_PATH="$(swift build -c release --triple "arm64-apple-macosx${MIN_MACOS}" --show-bin-path)/${APP_NAME}"
-    ;;
-  x86_64)
-    swift build -c release --triple "x86_64-apple-macosx${MIN_MACOS}"
-    BIN_PATH="$(swift build -c release --triple "x86_64-apple-macosx${MIN_MACOS}" --show-bin-path)/${APP_NAME}"
+  arm64|x86_64)
+    BIN_PATH="$(build_slice "$BUILD_ARCH")"
     ;;
   native)
     swift build -c release
@@ -49,7 +50,7 @@ case "${BUILD_ARCH}" in
 esac
 
 if [[ ! -x "${BIN_PATH}" ]]; then
-  echo "ERROR: Release binary not found at ${BIN_PATH}" >&2
+  echo "ERROR: Release binary not found at ${BIN_PATH}" >&2 || return 1
   exit 1
 fi
 
