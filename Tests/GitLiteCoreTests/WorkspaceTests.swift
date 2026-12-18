@@ -120,6 +120,38 @@ struct WorkspaceTests {
         #expect(diff.hunks.first?.splitRows.count == 10000)
     }
 
+    @Test func selectedDiffSurvivesRealIndexRoundTrip() async throws {
+        let state = workspace()
+        let runner = state.gitService.runner
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try await runner.runChecked(arguments: ["init", "-b", "main"], in: dir.path)
+        let target = dir.appendingPathComponent("z.swift")
+        try Data("let value = 1\n".utf8).write(to: target)
+        try await state.gitService.stageAll(at: dir.path)
+        try await runner.runChecked(arguments: ["-c", "user.name=Tester", "-c", "user.email=test@gitlite.local", "commit", "-m", "base"], in: dir.path)
+        try Data("let value = 2\n".utf8).write(to: target)
+        try Data([0, 1, 2]).write(to: dir.appendingPathComponent("a.png"))
+        state.selection = .repository(dir.path)
+        await state.refreshActiveRepository()
+        let files = try #require(state.workingStatus?.unstaged)
+        let image = try #require(files.first { $0.path == "a.png" })
+        let source = try #require(files.first { $0.path == "z.swift" })
+        await state.loadDiff(for: image)
+        #expect(state.selectedFileDiff?.isBinary == true)
+        await state.loadDiff(for: source)
+        await state.stageFile(source)
+        let staged = try #require(state.selectedFile)
+        #expect(staged.isStaged && staged.path == source.path)
+        #expect(state.selectedFileDiff?.filePath == source.path)
+        await state.unstageFile(staged)
+        #expect(state.selectedFile == source)
+        #expect(state.workingStatus?.staged.isEmpty == true)
+        #expect(state.selectedFileDiff?.rawText.contains("+let value = 2") == true)
+        #expect(state.selectedFileDiff?.filePath == source.path)
+    }
+
     private func workspace() -> AppState {
         AppState(store: RepositoryStore(configURL: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)))
     }
