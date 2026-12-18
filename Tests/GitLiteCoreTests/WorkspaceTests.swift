@@ -11,6 +11,8 @@ struct WorkspaceTests {
         let line = try #require(hunk.lines.last)
         let text = CodeText(line: line, other: hunk.pairedLines[line.id], search: "").styled
         #expect(text.runs.count >= 3)
+        #expect(DiffAnchor.matches(diff.hunks, mode: .unified, query: "LET").count == 2)
+        #expect(DiffAnchor.matches(diff.hunks, mode: .split, query: "LET").count == 1)
         #expect(FileDiff(filePath: "large", rawText: String(repeating: "a", count: 1_000_001)).exceedsPreviewLimit)
     }
 

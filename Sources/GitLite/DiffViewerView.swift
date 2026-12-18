@@ -7,6 +7,7 @@ struct DiffViewerView: View {
     @ViewState private var expanded = false
     @ViewState private var search = ""
     @ViewState private var index = 0
+    @ViewState private var match = -1
     @FocusState private var finding: Bool
     let fileDiff: FileDiff?
     let fileChange: FileChange?
@@ -105,6 +106,7 @@ struct DiffViewerView: View {
                 Button("查找", systemImage: "magnifyingglass") { finding = true }
                     .labelStyle(.iconOnly).keyboardShortcut("f")
                 TextField("查找", text: $search).focused($finding)
+                    .onChange(of: search) { match = -1 }
                     .onSubmit { jump(1, diff, proxy) }
                 ForEach([-1, 1], id: \.self) { step in
                     Button(step < 0 ? "上一个" : "下一个", systemImage: step < 0 ? "arrow.up" : "arrow.down") {
@@ -125,7 +127,7 @@ struct DiffViewerView: View {
                                 onUnstageHunk: { onUnstageHunk?(hunk) },
                                 onRequestDiscardHunk: { hunkPendingDiscard = hunk }, search: search,
                                 apply: { ids, action in Task { await appState.applyLines(diff, hunk, ids, action) } }
-                            ).id(hunk.id)
+                            )
                         }
                     }.frame(width: wrap ? geometry.size.width : width, alignment: .leading)
                 }
@@ -136,14 +138,15 @@ struct DiffViewerView: View {
     private func jump(_ step: Int, _ diff: FileDiff, _ proxy: ScrollViewProxy) {
         let hunks = diff.hunks
         guard !hunks.isEmpty else { return }
-        for offset in 1...hunks.count {
-            let next = (index + step * offset + hunks.count) % hunks.count
-            if search.isEmpty || hunks[next].lines.contains(where: { $0.content.localizedCaseInsensitiveContains(search) }) {
-                index = next
-                proxy.scrollTo(hunks[next].id, anchor: .top)
-                return
-            }
+        if !search.isEmpty {
+            let matches = DiffAnchor.matches(hunks, mode: viewMode, query: search)
+            guard !matches.isEmpty else { return }
+            match = match < 0 ? (step == 1 ? 0 : matches.count - 1) : (match + step + matches.count) % matches.count
+            proxy.scrollTo(matches[match], anchor: .center)
+            return
         }
+        index = (index + step + hunks.count) % hunks.count
+        proxy.scrollTo(hunks[index].id, anchor: .top)
     }
 
     @ViewBuilder
@@ -251,10 +254,23 @@ struct DiffHunkCardView: View {
     var search = ""
     var apply: ((Set<Int>, GitService.LineAction) -> Void)?
     @ViewState private var checked = Set<Int>()
+    private var lineBinding: Binding<Set<Int>>? { allowHunkActions ? $checked : nil }
     @ViewState private var hovering = false
 
     var body: some View {
-        LazyVStack(spacing: 0) {
+        // Keep rows in the parent lazy stack so the reader can address individual lines.
+        Group {
+            header.id(hunk.id)
+            if viewMode == .unified {
+                unifiedLinesView
+            } else {
+                splitLinesView
+            }
+        }
+    }
+
+    private var header: some View {
+        VStack(spacing: 0) {
             // Hunk Header Bar
             HStack(spacing: 8) {
                 Text("@@ -\(hunk.oldStart),\(hunk.oldCount) +\(hunk.newStart),\(hunk.newCount) @@")
@@ -320,12 +336,6 @@ struct DiffHunkCardView: View {
                     Button("清空选择") { checked = [] }
                 }.controlSize(.small).padding(4)
             }
-            // Diff Lines
-            if viewMode == .unified {
-                unifiedLinesView
-            } else {
-                splitLinesView
-            }
         }
         .onChange(of: hunk) { checked = [] }
         .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
@@ -338,14 +348,18 @@ struct DiffHunkCardView: View {
     private var unifiedLinesView: some View {
         let pairs = hunk.pairedLines
         return ForEach(hunk.lines) { line in
-            UnifiedDiffLineRow(line: line, other: pairs[line.id], search: search, checked: allowHunkActions ? $checked : nil)
-        }.textSelection(.enabled)
+            UnifiedDiffLineRow(line: line, other: pairs[line.id], search: search, checked: lineBinding)
+                .id(DiffAnchor(hunk: hunk.id, row: line.id))
+                .textSelection(.enabled)
+        }
     }
 
     private var splitLinesView: some View {
         ForEach(hunk.splitRows) { row in
-            SplitDiffLineRow(row: row, search: search, checked: allowHunkActions ? $checked : nil)
-        }.textSelection(.enabled)
+            SplitDiffLineRow(row: row, search: search, checked: lineBinding)
+                .id(DiffAnchor(hunk: hunk.id, row: row.id))
+                .textSelection(.enabled)
+        }
     }
 }
 
@@ -529,6 +543,24 @@ private struct LineCheck: View {
                     )).labelsHidden().toggleStyle(.checkbox).controlSize(.mini)
                 } else { Color.clear }
             }.frame(width: 18, height: 14)
+        }
+    }
+}
+
+struct DiffAnchor: Hashable {
+    let hunk: String
+    let row: Int
+
+    static func matches(_ hunks: [DiffHunk], mode: DiffViewMode, query: String) -> [Self] {
+        hunks.flatMap { hunk -> [Self] in
+            if mode == .unified {
+                return hunk.lines.filter { $0.content.localizedCaseInsensitiveContains(query) }
+                    .map { Self(hunk: hunk.id, row: $0.id) }
+            }
+            return hunk.splitRows.filter {
+                $0.left?.content.localizedCaseInsensitiveContains(query) == true ||
+                $0.right?.content.localizedCaseInsensitiveContains(query) == true
+            }.map { Self(hunk: hunk.id, row: $0.id) }
         }
     }
 }

@@ -40,9 +40,13 @@ enum GitLiteTheme {
         }
     }
 
-    static let diffAdditionBackground = Color.green.opacity(0.13)
+    static let diffAdditionBackground = Color(nsColor: NSColor(name: nil) { appearance in
+        NSColor.systemGreen.withAlphaComponent(appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? 0.18 : 0.11)
+    })
     static let diffAdditionGutter = Color.green.opacity(0.22)
-    static let diffDeletionBackground = Color.red.opacity(0.13)
+    static let diffDeletionBackground = Color(nsColor: NSColor(name: nil) { appearance in
+        NSColor.systemRed.withAlphaComponent(appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? 0.16 : 0.10)
+    })
     static let diffDeletionGutter = Color.red.opacity(0.22)
     static let diffEmptyFiller = Color.primary.opacity(0.03)
 }
