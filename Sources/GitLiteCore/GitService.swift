@@ -529,6 +529,16 @@ public final class GitService: Sendable {
         }
     }
 
+    public func fileHistory(at path: String, file: String) async throws -> String {
+        try await runner.runChecked(arguments: ["--literal-pathspecs", "log", "--follow", "--date=short", "--format=%ad  %h  %an  %s", "--", file], in: path)
+    }
+
+    public func exportPatch(at path: String, hash: String) async throws -> Data {
+        let result = try await runner.run(arguments: ["format-patch", "-1", "--stdout", "--binary", hash], in: path)
+        guard result.succeeded, !result.bytes.isEmpty else { throw GitError.invalidPatch("无法导出此提交") }
+        return result.bytes
+    }
+
     public func fetchCommitFiles(at repoPath: String, hash: String) async throws -> [CommitFileChange] {
         async let nameStatusTask = runner.runChecked(
             arguments: ["show", "--format=", "-m", "--first-parent", "--name-status", "-z", "-M", hash],

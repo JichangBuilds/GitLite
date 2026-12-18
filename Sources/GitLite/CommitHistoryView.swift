@@ -150,7 +150,7 @@ struct CommitHistoryView: View {
                     LazyVStack(spacing: 0) {
                         ForEach(appState.graphRows) { row in
                             CommitGraphRowView(
-                                row: row, query: appState.commitSearchQuery,
+                                state: appState, row: row, query: appState.commitSearchQuery,
                                 rowHeight: rowHeight,
                                 graphWidth: graphColumnWidth,
                                 isSelected: appState.selectedCommit?.hash == row.commit.hash,
@@ -342,6 +342,7 @@ struct CommitHistoryView: View {
 }
 
 private struct CommitGraphRowView: View {
+    let state: AppState
     @AppStorage("graphAvatar") private var avatar = true
     @AppStorage("graphHash") private var hashVisible = true
     private var refs: [CommitRef] {
@@ -436,6 +437,8 @@ private struct CommitGraphRowView: View {
         .onTapGesture(perform: onSelect)
         .onHover { isHovering = $0 }
         .contextMenu {
+            HistoryActions(state: state, commit: row.commit)
+            Divider()
             Button("复制完整 Hash", action: onCopyHash)
             Button("复制提交信息") {
                 ExternalToolsService.copyToPasteboard(row.commit.subject)

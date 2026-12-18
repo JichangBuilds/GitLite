@@ -588,6 +588,7 @@ private struct FileChangeRowView: View {
                 Button(file.isUntracked ? "移到废纸篓..." : "丢弃更改...", role: .destructive, action: onDiscard)
             }
             Divider()
+            Button("查看文件历史") { Task { await appState.inspectHistory(file: file.originalPath ?? file.path) } }
             Menu("添加到 .gitignore") {
                 let escaped = file.path.reduce("") { $0 + ("\\*?[] ".contains($1) ? "\\" : "") + String($1) }
                 Button("此文件") { Task { await appState.ignore("/" + escaped) } }
