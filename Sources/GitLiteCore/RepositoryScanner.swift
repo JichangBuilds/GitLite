@@ -162,4 +162,58 @@ public final class RepositoryScanner: Sendable {
             return BatchFetchReport(total: paths.count, succeeded: succeeded, failed: failed)
         }
     }
+
+    /// Concurrently runs `git pull` across repositories that have remotes configured.
+    public func pullAllRepositories(paths: [String], maxConcurrency: Int = 4) async -> BatchFetchReport {
+        guard !paths.isEmpty else {
+            return BatchFetchReport(total: 0, succeeded: 0, failed: [])
+        }
+        let service = self.gitService
+
+        return await withTaskGroup(of: (String, String?).self) { group in
+            var iterator = paths.makeIterator()
+            var inFlight = 0
+
+            while inFlight < maxConcurrency, let next = iterator.next() {
+                inFlight += 1
+                group.addTask {
+                    do {
+                        let remotes = try await service.fetchRemotes(at: next)
+                        if !remotes.isEmpty {
+                            try await service.pull(at: next)
+                        }
+                        return (next, nil)
+                    } catch {
+                        return (next, error.localizedDescription)
+                    }
+                }
+            }
+
+            var succeeded = 0
+            var failed: [(path: String, error: String)] = []
+
+            for await (path, err) in group {
+                if let err {
+                    failed.append((path: path, error: err))
+                } else {
+                    succeeded += 1
+                }
+                if let next = iterator.next() {
+                    group.addTask {
+                        do {
+                            let remotes = try await service.fetchRemotes(at: next)
+                            if !remotes.isEmpty {
+                                try await service.pull(at: next)
+                            }
+                            return (next, nil)
+                        } catch {
+                            return (next, error.localizedDescription)
+                        }
+                    }
+                }
+            }
+
+            return BatchFetchReport(total: paths.count, succeeded: succeeded, failed: failed)
+        }
+    }
 }

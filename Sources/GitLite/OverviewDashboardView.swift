@@ -66,6 +66,15 @@ struct OverviewDashboardView: View {
                 .controlSize(.regular)
 
                 Button {
+                    Task { await appState.pullAllRepositories() }
+                } label: {
+                    Label("全部 Pull", systemImage: "arrow.down.to.line")
+                }
+                .disabled(appState.isPullingAll || appState.repositories.isEmpty)
+                .help("拉取全部仓库的远程更新 (Pull)")
+                .controlSize(.regular)
+
+                Button {
                     Task { await appState.fetchAllRepositories() }
                 } label: {
                     Label("全部 Fetch", systemImage: "arrow.down.circle")

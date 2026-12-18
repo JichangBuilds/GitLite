@@ -239,6 +239,47 @@ struct GitServiceIntegrationTests {
         #expect(tagsAfterDelete.isEmpty)
     }
 
+    @Test("批量 Pull：并发拉取所有落后仓库并汇总结果")
+    func pullAllRepositoriesBatch() async throws {
+        let root = try makeTempDir(prefix: "gitlite-pull-all")
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let bareURL = root.appendingPathComponent("origin.git")
+        try FileManager.default.createDirectory(at: bareURL, withIntermediateDirectories: true)
+        try await runner.runChecked(arguments: ["init", "--bare", "-b", "main"], in: bareURL.path)
+
+        let seed = root.appendingPathComponent("seed")
+        try await runner.runChecked(arguments: ["clone", bareURL.path, seed.path], in: root.path)
+        try await runner.runChecked(arguments: ["config", "user.name", "Alice"], in: seed.path)
+        try await runner.runChecked(arguments: ["config", "user.email", "alice@example.com"], in: seed.path)
+        try "v1\n".write(to: seed.appendingPathComponent("app.txt"), atomically: true, encoding: .utf8)
+        try await service.stageAll(at: seed.path)
+        _ = try await service.commit(at: seed.path, message: "feat: initial release")
+        try await service.push(at: seed.path, setUpstream: true)
+
+        let cloneA = root.appendingPathComponent("cloneA")
+        let cloneB = root.appendingPathComponent("cloneB")
+        try await runner.runChecked(arguments: ["clone", bareURL.path, cloneA.path], in: root.path)
+        try await runner.runChecked(arguments: ["clone", bareURL.path, cloneB.path], in: root.path)
+
+        try "v2\n".write(to: seed.appendingPathComponent("app.txt"), atomically: true, encoding: .utf8)
+        try await service.stageAll(at: seed.path)
+        _ = try await service.commit(at: seed.path, message: "feat: second release")
+        try await service.push(at: seed.path)
+
+        let scanner = RepositoryScanner(gitService: service)
+        let report = await scanner.pullAllRepositories(paths: [cloneA.path, cloneB.path])
+        #expect(report.total == 2)
+        #expect(report.succeeded == 2)
+        #expect(report.failed.isEmpty)
+
+        for path in [cloneA.path, cloneB.path] {
+            let status = try await service.fetchStatus(at: path)
+            #expect(status.summary.behind == 0)
+            #expect(status.summary.lastCommitSubject == "feat: second release")
+        }
+    }
+
     @Test("多仓库目录扫描、并发刷新、持久化配置与外部工具探测")
     func scannerStoreAndExternalTools() async throws {
         let workspace = try makeTempDir(prefix: "gitlite-scan")

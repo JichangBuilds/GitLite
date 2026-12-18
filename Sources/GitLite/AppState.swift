@@ -101,6 +101,7 @@ public final class AppState {
 
     // Activity & Notifications
     public var isRefreshingAll: Bool = false
+    public var isPullingAll: Bool = false
     public var busyMessage: String?
     public var toast: ToastMessage?
 
@@ -491,6 +492,29 @@ public final class AppState {
         } else {
             let detail = report.failed.map { "\(URL(fileURLWithPath: $0.path).lastPathComponent): \($0.error)" }.joined(separator: "\n")
             showToast(.error, "批量 Fetch 完成：\(report.succeeded) 成功，\(report.failed.count) 失败", detail: detail)
+        }
+    }
+
+    public func pullAllRepositories() async {
+        guard !repositories.isEmpty, !isPullingAll else { return }
+        isPullingAll = true
+        busyMessage = "正在批量拉取（Pull）所有远程仓库..."
+        defer {
+            isPullingAll = false
+            busyMessage = nil
+        }
+
+        let report = await scanner.pullAllRepositories(paths: repositories.map(\.path))
+        await refreshAllSummaries()
+        if activeRepositoryPath != nil {
+            await refreshActiveRepository(reloadAllTabs: false)
+        }
+
+        if report.failed.isEmpty {
+            showToast(.success, "全部 Pull 完成（\(report.succeeded)/\(report.total) 个仓库）")
+        } else {
+            let detail = report.failed.map { "\(URL(fileURLWithPath: $0.path).lastPathComponent): $0.error" }.joined(separator: "\n")
+            showToast(.error, "批量 Pull 完成：\(report.succeeded) 成功，\(report.failed.count) 失败", detail: detail)
         }
     }
 
