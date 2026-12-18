@@ -48,6 +48,7 @@ public final class GitCommandRunner: Sendable {
         stdinData: Data? = nil,
         timeoutSeconds: TimeInterval = 30
     ) async throws -> GitCommandResult {
+        try Task.checkCancellation()
         guard FileManager.default.isExecutableFile(atPath: gitExecutablePath) else {
             throw GitError.gitNotFound
         }
@@ -128,16 +129,25 @@ public final class GitCommandRunner: Sendable {
                     var stderrData = Data()
                 }
                 let box = Box()
+                // Drain even on overflow so a full pipe cannot block process exit.
+                @Sendable func drain(_ handle: FileHandle) -> Data {
+                    var result = Data()
+                    while true {
+                        let chunk = handle.readData(ofLength: 65536)
+                        if chunk.isEmpty { return result }
+                        if result.count <= 16_777_216 { result.append(chunk) }
+                    }
+                }
 
                 ioGroup.enter()
                 DispatchQueue.global(qos: .userInitiated).async {
-                    box.stdoutData = stdoutPipe.fileHandleForReading.readDataToEndOfFile()
+                    box.stdoutData = drain(stdoutPipe.fileHandleForReading)
                     ioGroup.leave()
                 }
 
                 ioGroup.enter()
                 DispatchQueue.global(qos: .userInitiated).async {
-                    box.stderrData = stderrPipe.fileHandleForReading.readDataToEndOfFile()
+                    box.stderrData = drain(stderrPipe.fileHandleForReading)
                     ioGroup.leave()
                 }
 
@@ -171,6 +181,10 @@ public final class GitCommandRunner: Sendable {
                     return
                 }
 
+                guard max(box.stdoutData.count, box.stderrData.count) <= 16_777_216 else {
+                    continuation.resume(throwing: GitError.commandFailed(command: "git", exitCode: -1, stderr: "Git 输出超过 16 MiB，请缩小查询范围"))
+                    return
+                }
                 let stdout = String(decoding: box.stdoutData, as: UTF8.self)
                 let stderr = String(decoding: box.stderrData, as: UTF8.self)
                 continuation.resume(returning: GitCommandResult(

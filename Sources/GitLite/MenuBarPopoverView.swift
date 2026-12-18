@@ -31,6 +31,9 @@ struct MenuBarPopoverView: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            if let busy = appState.busyMessage {
+                ProgressView(busy).controlSize(.small).padding(8)
+            }
             // Popover Header
             HStack(spacing: 8) {
                 Image(systemName: "arrow.triangle.branch")

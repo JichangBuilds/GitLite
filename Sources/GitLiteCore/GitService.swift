@@ -41,7 +41,7 @@ public final class GitService: Sendable {
 
     public func fetchStatus(at repoPath: String) async throws -> WorkingTreeStatus {
         let statusOutput = try await runner.runChecked(
-            arguments: ["status", "--porcelain=v2", "--branch", "--untracked-files=all", "-z"],
+            arguments: ["--no-optional-locks", "status", "--porcelain=v2", "--branch", "--untracked-files=all", "-z"],
             in: repoPath,
             timeoutSeconds: 15
         )
@@ -115,6 +115,9 @@ public final class GitService: Sendable {
     }
 
     private func resolveGitDir(at repoPath: String) async -> String? {
+        let directory = repoPath + "/.git"
+        var isDir: ObjCBool = false
+        if FileManager.default.fileExists(atPath: directory, isDirectory: &isDir), isDir.boolValue { return directory }
         guard let result = try? await runner.run(
             arguments: ["rev-parse", "--git-dir"],
             in: repoPath,
@@ -131,6 +134,15 @@ public final class GitService: Sendable {
     }
 
     private func fetchStashCount(at repoPath: String) async -> Int {
+        let base = repoPath + "/.git"
+        if FileManager.default.fileExists(atPath: base + "/objects"),
+           !FileManager.default.fileExists(atPath: base + "/reftable") {
+            let log = base + "/logs/refs/stash"
+            if !FileManager.default.fileExists(atPath: log) { return 0 }
+            if let data = try? Data(contentsOf: URL(fileURLWithPath: log), options: .mappedIfSafe) {
+                return data.reduce(0) { $1 == 10 ? $0 + 1 : $0 }
+            }
+        }
         guard let result = try? await runner.run(
             arguments: ["stash", "list", "--format=%gd"],
             in: repoPath,
@@ -230,7 +242,7 @@ public final class GitService: Sendable {
                 }
             }
         } else {
-            try await runner.runChecked(arguments: ["checkout", "--", file.path], in: repoPath)
+            try await runner.runChecked(arguments: ["restore", "--worktree", "--", file.path], in: repoPath)
         }
     }
 

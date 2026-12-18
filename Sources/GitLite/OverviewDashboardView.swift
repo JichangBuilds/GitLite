@@ -321,6 +321,7 @@ struct OverviewDashboardView: View {
                     .buttonStyle(.plain)
                     .help(repo.isPinned ? "取消置顶" : "置顶仓库")
 
+                    if appState.busyOperations[repo.path] != nil { ProgressView().controlSize(.mini) }
                     Text(repo.name)
                         .font(.system(size: 14, weight: .semibold))
 

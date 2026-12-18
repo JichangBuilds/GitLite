@@ -153,7 +153,34 @@ public final class AppState {
     // Activity & Notifications
     public var isRefreshingAll: Bool = false
     public var isPullingAll: Bool = false
-    public var busyMessage: String?
+    public private(set) var busyOperations: [String: String] = [:]
+    public var busyMessage: String? {
+        busyOperations[activeRepositoryPath ?? ""] ?? busyOperations.values.first
+    }
+    private var lastRefresh = Date.distantPast
+    private var reads: [String: Task<Void, Never>] = [:]
+
+    private func latest(_ key: String, _ work: @escaping @MainActor () async -> Void) async {
+        guard !Task.isCancelled else { return }
+        reads[key]?.cancel()
+        let task = Task { if !Task.isCancelled { await work() } }
+        reads[key] = task
+        await task.value
+        if !task.isCancelled { reads[key] = nil }
+    }
+
+    private func reserve(_ paths: [String], _ message: String) -> Bool {
+        guard paths.allSatisfy({ busyOperations[$0] == nil }) else {
+            showToast(.info, "仓库正在执行操作，请稍后重试")
+            return false
+        }
+        for path in paths { busyOperations[path] = message }
+        return true
+    }
+
+    private func release(_ paths: [String]) {
+        for path in paths { busyOperations[path] = nil }
+    }
     public var toast: ToastMessage?
 
     // Sheets triggers
@@ -287,7 +314,7 @@ public final class AppState {
         Task {
             await refreshAllSummaries()
             if activeRepositoryPath != nil {
-                await refreshActiveRepository(reloadAllTabs: true)
+                await refreshActiveRepository(reloadAllTabs: false)
             }
         }
     }
@@ -314,7 +341,7 @@ public final class AppState {
         ) { [weak self] _ in
             Task { @MainActor [weak self] in
                 guard let self else { return }
-                await self.refreshAllSummaries()
+                if Date().timeIntervalSince(self.lastRefresh) >= 8 { await self.refreshAllSummaries() }
                 if self.activeRepositoryPath != nil {
                     await self.refreshActiveRepository(reloadAllTabs: false)
                 }
@@ -332,8 +359,11 @@ public final class AppState {
                 try? await Task.sleep(for: .seconds(seconds))
                 guard !Task.isCancelled, let self else { break }
                 guard !self.repositories.isEmpty else { continue }
-                _ = await self.scanner.fetchAllRepositories(paths: self.repositories.map(\.path))
-                await self.refreshAllSummaries()
+                let paths = self.repositories.map(\.path).filter { self.busyOperations[$0] == nil }
+                guard !paths.isEmpty, self.reserve(paths, "自动获取远程更新…") else { continue }
+                _ = await self.scanner.fetchAllRepositories(paths: paths)
+                self.release(paths)
+                if Date().timeIntervalSince(self.lastRefresh) >= 8 { await self.refreshAllSummaries() }
                 if self.activeRepositoryPath != nil {
                     await self.refreshActiveRepository(reloadAllTabs: false)
                 }
@@ -373,12 +403,13 @@ public final class AppState {
         persistState()
         clearActiveRepoTransientState()
         Task {
-            await refreshActiveRepository(reloadAllTabs: true)
+            await refreshActiveRepository(reloadAllTabs: false)
         }
     }
 
     public func selectOverview() {
         selection = .overview
+        clearActiveRepoTransientState()
         persistState()
         Task {
             await refreshAllSummaries()
@@ -386,6 +417,11 @@ public final class AppState {
     }
 
     private func clearActiveRepoTransientState() {
+        searchDebounceTask?.cancel()
+        reads.values.forEach { $0.cancel() }
+        reads.removeAll()
+        isLoadingDiff = false
+        isLoadingCommits = false
         workingStatus = nil
         selectedFile = nil
         selectedFileDiff = nil
@@ -479,8 +515,9 @@ public final class AppState {
     }
 
     public func scanDirectories(_ directories: [String], rememberDirectories: Bool = true) async {
-        busyMessage = "正在扫描工作区 Git 仓库..."
-        defer { busyMessage = nil }
+        let targets = ["scan"]
+        guard reserve(targets, "正在扫描工作区 Git 仓库...") else { return }
+        defer { release(targets) }
 
         if rememberDirectories {
             for dir in directories {
@@ -517,6 +554,8 @@ public final class AppState {
 
     public func refreshAllSummaries() async {
         guard !repositories.isEmpty else { return }
+        guard !isRefreshingAll else { return }
+        lastRefresh = Date()
         isRefreshingAll = true
         defer { isRefreshingAll = false }
         let paths = repositories.map(\.path)
@@ -528,8 +567,9 @@ public final class AppState {
 
     public func fetchAllRepositories() async {
         guard !repositories.isEmpty else { return }
-        busyMessage = "正在批量获取（Fetch）所有远程仓库..."
-        defer { busyMessage = nil }
+        let targets = repositories.map(\.path)
+        guard reserve(targets, "正在批量获取（Fetch）所有远程仓库...") else { return }
+        defer { release(targets) }
 
         let report = await scanner.fetchAllRepositories(paths: repositories.map(\.path))
         await refreshAllSummaries()
@@ -547,11 +587,12 @@ public final class AppState {
 
     public func pullAllRepositories() async {
         guard !repositories.isEmpty, !isPullingAll else { return }
+        let targets = repositories.map(\.path)
+        guard reserve(targets, "正在批量拉取（Pull）所有远程仓库...") else { return }
         isPullingAll = true
-        busyMessage = "正在批量拉取（Pull）所有远程仓库..."
         defer {
             isPullingAll = false
-            busyMessage = nil
+            release(targets)
         }
 
         let report = await scanner.pullAllRepositories(paths: repositories.map(\.path))
@@ -571,14 +612,28 @@ public final class AppState {
     // MARK: - Active Repository Refresh
 
     public func refreshActiveRepository(reloadAllTabs: Bool = false) async {
+        await latest("refreshActiveRepository") { await self.readRefreshActiveRepository() }
+    }
+
+    private func readRefreshActiveRepository() async {
         guard let repoPath = activeRepositoryPath else { return }
 
+        if activeTab == .branches {
+            await loadBranchesTagsAndRemotes()
+        } else if let list = try? await gitService.fetchBranches(at: repoPath), !Task.isCancelled {
+            branches = list
+        }
+        guard !Task.isCancelled else { return }
+        if activeTab == .history { await loadCommits() }
+        if activeTab == .stashes { await loadStashes() }
+        guard !Task.isCancelled else { return }
         do {
             let status = try await gitService.fetchStatus(at: repoPath)
-            guard activeRepositoryPath == repoPath else { return }
+            guard !Task.isCancelled, activeRepositoryPath == repoPath else { return }
             self.workingStatus = status
             self.summaries[repoPath] = status.summary
 
+            guard activeTab == .changes else { return }
             // Keep selectedFile valid or pick first available change
             let allFiles = status.conflicted + status.staged + status.unstaged
             if let current = selectedFile, let updated = allFiles.first(where: { $0.id == current.id }) {
@@ -592,32 +647,30 @@ public final class AppState {
                 self.selectedFileDiff = nil
             }
         } catch {
+            guard !Task.isCancelled else { return }
             summaries[repoPath] = RepositorySummary(path: repoPath, branchName: "-", errorMessage: error.localizedDescription)
         }
 
-        if reloadAllTabs || activeTab == .branches {
-            await loadBranchesTagsAndRemotes()
-        }
-        if reloadAllTabs || activeTab == .history {
-            await loadCommits()
-        }
-        if reloadAllTabs || activeTab == .stashes {
-            await loadStashes()
-        }
     }
 
     public func loadDiff(for file: FileChange) async {
+        await latest("loadDiff") { await self.readLoadDiff(for: file) }
+    }
+
+    private func readLoadDiff(for file: FileChange) async {
         guard let repoPath = activeRepositoryPath else { return }
+        if selectedFileDiff?.filePath != file.path { selectedFileDiff = nil }
         selectedFile = file
         isLoadingDiff = true
-        defer { isLoadingDiff = false }
+        defer { if !Task.isCancelled { isLoadingDiff = false } }
         do {
             let diff = try await gitService.fetchDiff(at: repoPath, file: file)
-            if selectedFile?.id == file.id {
+            if !Task.isCancelled, selectedFile?.id == file.id {
                 selectedFileDiff = diff
             }
         } catch {
-            if selectedFile?.id == file.id {
+            guard !Task.isCancelled else { return }
+            if !Task.isCancelled, selectedFile?.id == file.id {
                 selectedFileDiff = nil
             }
             handleError(error)
@@ -628,7 +681,7 @@ public final class AppState {
 
     public func stageFile(_ file: FileChange) async {
         guard let repoPath = activeRepositoryPath else { return }
-        await runGitAction("正在暂存 \(file.fileName)...") {
+        await runGitAction(repoPath, "正在暂存 \(file.fileName)...") {
             try await self.gitService.stageFile(at: repoPath, path: file.path)
             await self.refreshActiveRepository(reloadAllTabs: false)
         }
@@ -636,7 +689,7 @@ public final class AppState {
 
     public func stageAll() async {
         guard let repoPath = activeRepositoryPath else { return }
-        await runGitAction("正在暂存全部变更...") {
+        await runGitAction(repoPath, "正在暂存全部变更...") {
             try await self.gitService.stageAll(at: repoPath)
             await self.refreshActiveRepository(reloadAllTabs: false)
         }
@@ -644,7 +697,7 @@ public final class AppState {
 
     public func unstageFile(_ file: FileChange) async {
         guard let repoPath = activeRepositoryPath else { return }
-        await runGitAction("正在取消暂存 \(file.fileName)...") {
+        await runGitAction(repoPath, "正在取消暂存 \(file.fileName)...") {
             try await self.gitService.unstageFile(at: repoPath, path: file.path)
             await self.refreshActiveRepository(reloadAllTabs: false)
         }
@@ -652,7 +705,7 @@ public final class AppState {
 
     public func unstageAll() async {
         guard let repoPath = activeRepositoryPath else { return }
-        await runGitAction("正在取消全部暂存...") {
+        await runGitAction(repoPath, "正在取消全部暂存...") {
             try await self.gitService.unstageAll(at: repoPath)
             await self.refreshActiveRepository(reloadAllTabs: false)
         }
@@ -660,7 +713,7 @@ public final class AppState {
 
     public func discardFile(_ file: FileChange) async {
         guard let repoPath = activeRepositoryPath else { return }
-        await runGitAction("正在丢弃变更 \(file.fileName)...") {
+        await runGitAction(repoPath, "正在丢弃变更 \(file.fileName)...") {
             try await self.gitService.discardFile(at: repoPath, file: file)
             await self.refreshActiveRepository(reloadAllTabs: false)
             self.showToast(.info, "已丢弃 \(file.fileName) 的变更")
@@ -669,7 +722,7 @@ public final class AppState {
 
     public func stageHunk(_ hunk: DiffHunk) async {
         guard let repoPath = activeRepositoryPath, let fileDiff = selectedFileDiff else { return }
-        await runGitAction("正在暂存代码块...") {
+        await runGitAction(repoPath, "正在暂存代码块...") {
             try await self.gitService.stageHunk(at: repoPath, fileDiff: fileDiff, hunk: hunk)
             await self.refreshActiveRepository(reloadAllTabs: false)
         }
@@ -677,7 +730,7 @@ public final class AppState {
 
     public func unstageHunk(_ hunk: DiffHunk) async {
         guard let repoPath = activeRepositoryPath, let fileDiff = selectedFileDiff else { return }
-        await runGitAction("正在取消暂存代码块...") {
+        await runGitAction(repoPath, "正在取消暂存代码块...") {
             try await self.gitService.unstageHunk(at: repoPath, fileDiff: fileDiff, hunk: hunk)
             await self.refreshActiveRepository(reloadAllTabs: false)
         }
@@ -685,7 +738,7 @@ public final class AppState {
 
     public func discardHunk(_ hunk: DiffHunk) async {
         guard let repoPath = activeRepositoryPath, let fileDiff = selectedFileDiff else { return }
-        await runGitAction("正在丢弃代码块...") {
+        await runGitAction(repoPath, "正在丢弃代码块...") {
             try await self.gitService.discardHunk(at: repoPath, fileDiff: fileDiff, hunk: hunk)
             await self.refreshActiveRepository(reloadAllTabs: false)
             self.showToast(.info, "已丢弃所选代码块改动")
@@ -704,13 +757,13 @@ public final class AppState {
         let submitted = draft
         let isAmend = commitAmend
 
-        await runGitAction(isAmend ? "正在修正上次提交..." : "正在提交变更...") {
+        await runGitAction(repoPath, isAmend ? "正在修正上次提交..." : "正在提交变更...") {
             if stageAllFirst {
                 try await self.gitService.stageAll(at: repoPath)
             }
             _ = try await self.gitService.commit(at: repoPath, message: fullMessage, amend: isAmend)
             if self.drafts[repoPath] == submitted { self.drafts[repoPath] = nil }
-            await self.refreshActiveRepository(reloadAllTabs: true)
+            await self.refreshActiveRepository(reloadAllTabs: false)
             self.showToast(.success, isAmend ? "已修正上次提交" : "提交成功：\(summaryLine)")
         }
     }
@@ -722,14 +775,15 @@ public final class AppState {
             showToast(.error, "请输入提交说明")
             return false
         }
-        busyMessage = "正在快速提交..."
-        defer { busyMessage = nil }
+        let targets = [repoPath]
+        guard reserve(targets, "正在快速提交...") else { return false }
+        defer { release(targets) }
         do {
             try await gitService.stageAll(at: repoPath)
             _ = try await gitService.commit(at: repoPath, message: trimmed)
             summaries[repoPath] = await gitService.fetchSummary(at: repoPath)
             if activeRepositoryPath == repoPath {
-                await refreshActiveRepository(reloadAllTabs: true)
+                await refreshActiveRepository(reloadAllTabs: false)
             }
             showToast(.success, "已快速提交到 \(URL(fileURLWithPath: repoPath).lastPathComponent)")
             return true
@@ -743,11 +797,11 @@ public final class AppState {
 
     public func fetchRepo(at path: String? = nil) async {
         guard let repoPath = path ?? activeRepositoryPath else { return }
-        await runGitAction("正在获取远程更新 (Fetch)...") {
+        await runGitAction(repoPath, "正在获取远程更新 (Fetch)...") {
             try await self.gitService.fetch(at: repoPath, prune: true)
             self.summaries[repoPath] = await self.gitService.fetchSummary(at: repoPath)
             if self.activeRepositoryPath == repoPath {
-                await self.refreshActiveRepository(reloadAllTabs: true)
+                await self.refreshActiveRepository(reloadAllTabs: false)
             }
             self.showToast(.success, "Fetch 完成")
         }
@@ -755,11 +809,11 @@ public final class AppState {
 
     public func pullRepo(at path: String? = nil, rebase: Bool = false) async {
         guard let repoPath = path ?? activeRepositoryPath else { return }
-        await runGitAction(rebase ? "正在变基拉取 (Pull --rebase)..." : "正在拉取远程更新 (Pull)...") {
+        await runGitAction(repoPath, rebase ? "正在变基拉取 (Pull --rebase)..." : "正在拉取远程更新 (Pull)...") {
             try await self.gitService.pull(at: repoPath, rebase: rebase)
             self.summaries[repoPath] = await self.gitService.fetchSummary(at: repoPath)
             if self.activeRepositoryPath == repoPath {
-                await self.refreshActiveRepository(reloadAllTabs: true)
+                await self.refreshActiveRepository(reloadAllTabs: false)
             }
             self.showToast(.success, "拉取完成")
         }
@@ -768,11 +822,11 @@ public final class AppState {
     public func pushRepo(at path: String? = nil, forceWithLease: Bool = false) async {
         guard let repoPath = path ?? activeRepositoryPath else { return }
         let needsUpstream = (summaries[repoPath]?.upstream == nil)
-        await runGitAction("正在推送到远程 (Push)...") {
+        await runGitAction(repoPath, "正在推送到远程 (Push)...") {
             try await self.gitService.push(at: repoPath, setUpstream: needsUpstream, forceWithLease: forceWithLease)
             self.summaries[repoPath] = await self.gitService.fetchSummary(at: repoPath)
             if self.activeRepositoryPath == repoPath {
-                await self.refreshActiveRepository(reloadAllTabs: true)
+                await self.refreshActiveRepository(reloadAllTabs: false)
             }
             self.showToast(.success, needsUpstream ? "已发布分支并推送成功" : "推送成功")
         }
@@ -782,36 +836,36 @@ public final class AppState {
 
     public func abortMerge() async {
         guard let repoPath = activeRepositoryPath else { return }
-        await runGitAction("正在中止合并...") {
+        await runGitAction(repoPath, "正在中止合并...") {
             try await self.gitService.abortMerge(at: repoPath)
-            await self.refreshActiveRepository(reloadAllTabs: true)
+            await self.refreshActiveRepository(reloadAllTabs: false)
             self.showToast(.info, "已中止合并并恢复工作区")
         }
     }
 
     public func abortRebase() async {
         guard let repoPath = activeRepositoryPath else { return }
-        await runGitAction("正在中止变基...") {
+        await runGitAction(repoPath, "正在中止变基...") {
             try await self.gitService.abortRebase(at: repoPath)
-            await self.refreshActiveRepository(reloadAllTabs: true)
+            await self.refreshActiveRepository(reloadAllTabs: false)
             self.showToast(.info, "已中止变基")
         }
     }
 
     public func continueRebase() async {
         guard let repoPath = activeRepositoryPath else { return }
-        await runGitAction("正在继续变基...") {
+        await runGitAction(repoPath, "正在继续变基...") {
             try await self.gitService.continueRebase(at: repoPath)
-            await self.refreshActiveRepository(reloadAllTabs: true)
+            await self.refreshActiveRepository(reloadAllTabs: false)
             self.showToast(.success, "变基已继续")
         }
     }
 
     public func abortCherryPick() async {
         guard let repoPath = activeRepositoryPath else { return }
-        await runGitAction("正在中止 Cherry-pick...") {
+        await runGitAction(repoPath, "正在中止 Cherry-pick...") {
             try await self.gitService.abortCherryPick(at: repoPath)
-            await self.refreshActiveRepository(reloadAllTabs: true)
+            await self.refreshActiveRepository(reloadAllTabs: false)
             self.showToast(.info, "已中止 Cherry-pick")
         }
     }
@@ -819,9 +873,13 @@ public final class AppState {
     // MARK: - History & Commit Graph
 
     public func loadCommits() async {
+        await latest("loadCommits") { await self.readLoadCommits() }
+    }
+
+    private func readLoadCommits() async {
         guard let repoPath = activeRepositoryPath else { return }
         isLoadingCommits = true
-        defer { isLoadingCommits = false }
+        defer { if !Task.isCancelled { isLoadingCommits = false } }
 
         do {
             let list = try await gitService.fetchCommits(
@@ -830,7 +888,7 @@ public final class AppState {
                 allBranches: showAllBranchesInGraph,
                 searchQuery: commitSearchQuery
             )
-            guard activeRepositoryPath == repoPath else { return }
+            guard !Task.isCancelled, activeRepositoryPath == repoPath else { return }
             self.commits = list
             self.graphRows = CommitGraphLayout.buildRows(for: list)
 
@@ -845,12 +903,14 @@ public final class AppState {
                 selectedCommitFileDiff = nil
             }
         } catch {
+            guard !Task.isCancelled else { return }
             handleError(error)
         }
     }
 
     public func updateCommitSearchQuery(_ newValue: String) {
         commitSearchQuery = newValue
+        reads["loadCommits"]?.cancel()
         searchDebounceTask?.cancel()
         searchDebounceTask = Task {
             try? await Task.sleep(for: .milliseconds(200))
@@ -865,6 +925,10 @@ public final class AppState {
     }
 
     public func selectCommit(_ commit: CommitInfo) async {
+        await latest("selectCommit") { await self.readSelectCommit(commit) }
+    }
+
+    private func readSelectCommit(_ commit: CommitInfo) async {
         guard let repoPath = activeRepositoryPath else { return }
         selectedCommit = commit
         selectedCommitFiles = []
@@ -873,43 +937,49 @@ public final class AppState {
 
         do {
             let files = try await gitService.fetchCommitFiles(at: repoPath, hash: commit.hash)
-            guard selectedCommit?.hash == commit.hash else { return }
+            guard !Task.isCancelled, selectedCommit?.hash == commit.hash else { return }
             self.selectedCommitFiles = files
             if let first = files.first {
                 await selectCommitFile(first)
             }
         } catch {
+            guard !Task.isCancelled else { return }
             handleError(error)
         }
     }
 
     public func selectCommitFile(_ file: CommitFileChange) async {
+        await latest("selectCommitFile") { await self.readSelectCommitFile(file) }
+    }
+
+    private func readSelectCommitFile(_ file: CommitFileChange) async {
         guard let repoPath = activeRepositoryPath, let commit = selectedCommit else { return }
         selectedCommitFile = file
         do {
             let diff = try await gitService.fetchCommitFileDiff(at: repoPath, hash: commit.hash, filePath: file.path)
-            if selectedCommit?.hash == commit.hash && selectedCommitFile?.id == file.id {
+            if !Task.isCancelled, selectedCommit?.hash == commit.hash && selectedCommitFile?.id == file.id {
                 selectedCommitFileDiff = diff
             }
         } catch {
+            guard !Task.isCancelled else { return }
             handleError(error)
         }
     }
 
     public func cherryPickCommit(_ commit: CommitInfo) async {
         guard let repoPath = activeRepositoryPath else { return }
-        await runGitAction("正在 Cherry-pick \(commit.shortHash)...") {
+        await runGitAction(repoPath, "正在 Cherry-pick \(commit.shortHash)...") {
             try await self.gitService.cherryPick(at: repoPath, hash: commit.hash)
-            await self.refreshActiveRepository(reloadAllTabs: true)
+            await self.refreshActiveRepository(reloadAllTabs: false)
             self.showToast(.success, "已应用提交 \(commit.shortHash)")
         }
     }
 
     public func revertCommit(_ commit: CommitInfo) async {
         guard let repoPath = activeRepositoryPath else { return }
-        await runGitAction("正在撤销提交 \(commit.shortHash)...") {
+        await runGitAction(repoPath, "正在撤销提交 \(commit.shortHash)...") {
             try await self.gitService.revertCommit(at: repoPath, hash: commit.hash)
-            await self.refreshActiveRepository(reloadAllTabs: true)
+            await self.refreshActiveRepository(reloadAllTabs: false)
             self.showToast(.success, "已生成撤销提交（Revert \(commit.shortHash)）")
         }
     }
@@ -917,75 +987,80 @@ public final class AppState {
     // MARK: - Branches, Tags, Remotes
 
     public func loadBranchesTagsAndRemotes() async {
+        await latest("loadBranchesTagsAndRemotes") { await self.readLoadBranchesTagsAndRemotes() }
+    }
+
+    private func readLoadBranchesTagsAndRemotes() async {
         guard let repoPath = activeRepositoryPath else { return }
         do {
             async let bTask = gitService.fetchBranches(at: repoPath)
             async let tTask = gitService.fetchTags(at: repoPath)
             async let rTask = gitService.fetchRemotes(at: repoPath)
             let (b, t, r) = try await (bTask, tTask, rTask)
-            guard activeRepositoryPath == repoPath else { return }
+            guard !Task.isCancelled, activeRepositoryPath == repoPath else { return }
             self.branches = b
             self.tags = t
             self.remotes = r
         } catch {
+            guard !Task.isCancelled else { return }
             handleError(error)
         }
     }
 
     public func checkoutBranch(_ branch: BranchInfo) async {
         guard let repoPath = activeRepositoryPath else { return }
-        await runGitAction("正在切换到分支 \(branch.name)...") {
+        await runGitAction(repoPath, "正在切换到分支 \(branch.name)...") {
             if branch.isRemote {
                 try await self.gitService.checkoutRemoteBranch(at: repoPath, remoteBranch: branch.name)
             } else {
                 try await self.gitService.checkoutBranch(at: repoPath, name: branch.name)
             }
-            await self.refreshActiveRepository(reloadAllTabs: true)
+            await self.refreshActiveRepository(reloadAllTabs: false)
             self.showToast(.success, "已切换到分支 \(branch.name)")
         }
     }
 
     public func createBranch(name: String, startPoint: String?, checkout: Bool) async {
         guard let repoPath = activeRepositoryPath else { return }
-        await runGitAction("正在创建分支 \(name)...") {
+        await runGitAction(repoPath, "正在创建分支 \(name)...") {
             try await self.gitService.createBranch(at: repoPath, name: name, startPoint: startPoint, checkout: checkout)
-            await self.refreshActiveRepository(reloadAllTabs: true)
+            await self.refreshActiveRepository(reloadAllTabs: false)
             self.showToast(.success, checkout ? "已创建并切换到分支 \(name)" : "已创建分支 \(name)")
         }
     }
 
     public func deleteBranch(_ branch: BranchInfo, force: Bool = false) async {
         guard let repoPath = activeRepositoryPath else { return }
-        await runGitAction("正在删除分支 \(branch.name)...") {
+        await runGitAction(repoPath, "正在删除分支 \(branch.name)...") {
             try await self.gitService.deleteBranch(at: repoPath, name: branch.name, force: force)
-            await self.refreshActiveRepository(reloadAllTabs: true)
+            await self.refreshActiveRepository(reloadAllTabs: false)
             self.showToast(.info, "已删除分支 \(branch.name)")
         }
     }
 
     public func mergeBranch(_ branch: BranchInfo) async {
         guard let repoPath = activeRepositoryPath else { return }
-        await runGitAction("正在合并分支 \(branch.name)...") {
+        await runGitAction(repoPath, "正在合并分支 \(branch.name)...") {
             try await self.gitService.mergeBranch(at: repoPath, name: branch.name)
-            await self.refreshActiveRepository(reloadAllTabs: true)
+            await self.refreshActiveRepository(reloadAllTabs: false)
             self.showToast(.success, "已成功合并 \(branch.name)")
         }
     }
 
     public func createTag(name: String, target: String, message: String) async {
         guard let repoPath = activeRepositoryPath else { return }
-        await runGitAction("正在创建标签 \(name)...") {
+        await runGitAction(repoPath, "正在创建标签 \(name)...") {
             try await self.gitService.createTag(at: repoPath, name: name, target: target, message: message)
-            await self.refreshActiveRepository(reloadAllTabs: true)
+            await self.refreshActiveRepository(reloadAllTabs: false)
             self.showToast(.success, "已创建标签 \(name)")
         }
     }
 
     public func deleteTag(_ tag: TagInfo) async {
         guard let repoPath = activeRepositoryPath else { return }
-        await runGitAction("正在删除标签 \(tag.name)...") {
+        await runGitAction(repoPath, "正在删除标签 \(tag.name)...") {
             try await self.gitService.deleteTag(at: repoPath, name: tag.name)
-            await self.refreshActiveRepository(reloadAllTabs: true)
+            await self.refreshActiveRepository(reloadAllTabs: false)
             self.showToast(.info, "已删除标签 \(tag.name)")
         }
     }
@@ -993,10 +1068,14 @@ public final class AppState {
     // MARK: - Stashes
 
     public func loadStashes() async {
+        await latest("loadStashes") { await self.readLoadStashes() }
+    }
+
+    private func readLoadStashes() async {
         guard let repoPath = activeRepositoryPath else { return }
         do {
             let list = try await gitService.fetchStashes(at: repoPath)
-            guard activeRepositoryPath == repoPath else { return }
+            guard !Task.isCancelled, activeRepositoryPath == repoPath else { return }
             self.stashes = list
             if let existing = selectedStash, let updated = list.first(where: { $0.id == existing.id }) {
                 await selectStash(updated)
@@ -1007,55 +1086,61 @@ public final class AppState {
                 selectedStashDiffs = []
             }
         } catch {
+            guard !Task.isCancelled else { return }
             handleError(error)
         }
     }
 
     public func selectStash(_ stash: StashEntry) async {
+        await latest("selectStash") { await self.readSelectStash(stash) }
+    }
+
+    private func readSelectStash(_ stash: StashEntry) async {
         guard let repoPath = activeRepositoryPath else { return }
         selectedStash = stash
         do {
             let diffs = try await gitService.fetchStashDiffs(at: repoPath, index: stash.index)
-            if selectedStash?.id == stash.id {
+            if !Task.isCancelled, selectedStash?.id == stash.id {
                 selectedStashDiffs = diffs
             }
         } catch {
+            guard !Task.isCancelled else { return }
             handleError(error)
         }
     }
 
     public func createStash(message: String, includeUntracked: Bool) async {
         guard let repoPath = activeRepositoryPath else { return }
-        await runGitAction("正在创建储藏 (Stash)...") {
+        await runGitAction(repoPath, "正在创建储藏 (Stash)...") {
             try await self.gitService.createStash(at: repoPath, message: message, includeUntracked: includeUntracked)
-            await self.refreshActiveRepository(reloadAllTabs: true)
+            await self.refreshActiveRepository(reloadAllTabs: false)
             self.showToast(.success, "工作区改动已存入储藏")
         }
     }
 
     public func applyStash(_ stash: StashEntry) async {
         guard let repoPath = activeRepositoryPath else { return }
-        await runGitAction("正在应用 \(stash.id)...") {
+        await runGitAction(repoPath, "正在应用 \(stash.id)...") {
             try await self.gitService.applyStash(at: repoPath, index: stash.index)
-            await self.refreshActiveRepository(reloadAllTabs: true)
+            await self.refreshActiveRepository(reloadAllTabs: false)
             self.showToast(.success, "已应用储藏 \(stash.id)")
         }
     }
 
     public func popStash(_ stash: StashEntry) async {
         guard let repoPath = activeRepositoryPath else { return }
-        await runGitAction("正在弹出 \(stash.id)...") {
+        await runGitAction(repoPath, "正在弹出 \(stash.id)...") {
             try await self.gitService.popStash(at: repoPath, index: stash.index)
-            await self.refreshActiveRepository(reloadAllTabs: true)
+            await self.refreshActiveRepository(reloadAllTabs: false)
             self.showToast(.success, "已弹出并恢复储藏 \(stash.id)")
         }
     }
 
     public func dropStash(_ stash: StashEntry) async {
         guard let repoPath = activeRepositoryPath else { return }
-        await runGitAction("正在删除 \(stash.id)...") {
+        await runGitAction(repoPath, "正在删除 \(stash.id)...") {
             try await self.gitService.dropStash(at: repoPath, index: stash.index)
-            await self.refreshActiveRepository(reloadAllTabs: true)
+            await self.refreshActiveRepository(reloadAllTabs: false)
             self.showToast(.info, "已删除储藏 \(stash.id)")
         }
     }
@@ -1087,20 +1172,17 @@ public final class AppState {
 
     // MARK: - Internal Action Wrapper
 
-    private func runGitAction(_ message: String, _ work: @escaping () async throws -> Void) async {
-        busyMessage = message
-        defer { busyMessage = nil }
+    func runGitAction(_ path: String, _ message: String, _ work: @escaping () async throws -> Void) async {
+        guard reserve([path], message) else { return }
+        defer { release([path]) }
         do {
             try await work()
         } catch {
             handleError(error)
-            // Refresh state anyway in case a merge/rebase conflict partially changed working tree
-            if activeRepositoryPath != nil {
-                if let status = try? await gitService.fetchStatus(at: activeRepositoryPath!) {
-                    workingStatus = status
-                    summaries[activeRepositoryPath!] = status.summary
-                }
-            }
+            if activeRepositoryPath == path { await refreshActiveRepository() }
+        }
+        if activeRepositoryPath != path, repositories.contains(where: { $0.path == path }) {
+            summaries[path] = await gitService.fetchSummary(at: path)
         }
     }
 }

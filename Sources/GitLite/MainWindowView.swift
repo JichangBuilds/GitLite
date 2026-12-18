@@ -195,7 +195,8 @@ struct MainWindowView: View {
                         .font(.system(size: 9))
                         .foregroundStyle(.orange)
                 }
-                Text(repo.name)
+                if appState.busyOperations[repo.path] != nil { ProgressView().controlSize(.mini) }
+                    Text(repo.name)
                     .font(.system(size: 12.5, weight: .medium))
                     .lineLimit(1)
                 Spacer(minLength: 4)
