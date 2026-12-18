@@ -389,6 +389,13 @@ public final class GitService: Sendable {
 
     // MARK: - Branches & Merge / Rebase Control
 
+    public func mergedBranches(at path: String) async throws -> [String] {
+        let text = try await runner.runChecked(arguments: ["branch", "--merged", "HEAD", "--format=%(HEAD)%(refname:lstrip=2)"], in: path)
+        let protected: Set<String> = ["main", "master", "develop", "trunk"]
+        return text.split(separator: "\n").filter { $0.first == " " }
+            .map { String($0.dropFirst()) }.filter { !protected.contains($0) }
+    }
+
     public func fetchBranches(at repoPath: String) async throws -> [BranchInfo] {
         let format = "%(refname)%00" // unused placeholder, use unit/record separators below
         _ = format

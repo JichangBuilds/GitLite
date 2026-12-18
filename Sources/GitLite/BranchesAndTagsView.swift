@@ -40,6 +40,31 @@ struct BranchesAndTagsView: View {
 
                 Spacer()
 
+                Menu("管理") {
+                    Button("清理已合并的本地分支…") {
+                        Task {
+                            guard let path = appState.activeRepositoryPath else { return }
+                            do {
+                                let names = try await appState.gitService.mergedBranches(at: path)
+                                guard path == appState.activeRepositoryPath else { return }
+                                guard !names.isEmpty else { appState.showToast(.info, "没有可清理分支"); return }
+                                appState.execute(["branch", "-d", "--"] + names, title: "删除 \(names.count) 个已合并分支？", detail: names.joined(separator: "\n"))
+                            } catch { appState.handleError(error) }
+                        }
+                    }
+                    Button("新增远程…") {
+                        guard let name = appState.prompt("远程名称"), !name.hasPrefix("-"),
+                              let url = appState.prompt("远程地址（请勿嵌入密码或令牌）"), !url.hasPrefix("-") else { return }
+                        appState.execute(["remote", "add", name, url], title: "添加远程 \(name)？", detail: "将写入此仓库的配置。")
+                    }
+                    Menu("推送全部标签到") {
+                        ForEach(appState.remotes) { remote in
+                            Button(remote.name) {
+                                appState.execute(["push", "--tags", "--", remote.name], title: "发布全部标签？", detail: remote.name)
+                            }
+                        }
+                    }.disabled(appState.remotes.isEmpty)
+                }.fixedSize()
                 Button {
                     appState.newBranchStartPoint = nil
                     appState.showNewBranchSheet = true
@@ -273,6 +298,25 @@ struct BranchesAndTagsView: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
+        .contentShape(Rectangle())
+        .contextMenu {
+            Button("重命名…") {
+                guard let name = appState.prompt("新的分支名", value: branch.name), !name.hasPrefix("-") else { return }
+                appState.execute(["branch", "-m", "--", branch.name, name], title: "重命名分支？", detail: branch.name + " → " + name)
+            }
+            if !branch.isCurrent {
+                Button("变基当前分支到此分支…") {
+                    appState.execute(["rebase", branch.fullName], title: "变基当前分支？", detail: "将当前分支的提交重放到 \(branch.name)，会改写提交历史。")
+                }
+            }
+            Menu("推送分支到") {
+                ForEach(appState.remotes) { remote in
+                    Button(remote.name) {
+                        appState.execute(["push", "-u", "--", remote.name, branch.fullName + ":" + branch.fullName], title: "推送 \(branch.name)？", detail: remote.name)
+                    }
+                }
+            }
+        }
     }
 
     private func remoteBranchRow(_ branch: BranchInfo) -> some View {
@@ -308,6 +352,19 @@ struct BranchesAndTagsView: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 7)
+        .contentShape(Rectangle())
+        .contextMenu {
+            Button("变基当前分支到此分支…") {
+                appState.execute(["rebase", branch.fullName], title: "变基到 \(branch.name)？", detail: "将改写本地分支历史。")
+            }
+            Button("删除远程分支…", role: .destructive) {
+                let name = String(branch.fullName.dropFirst("refs/remotes/".count))
+                guard let remote = appState.remotes.sorted(by: { $0.name.count > $1.name.count }).first(where: { name.hasPrefix($0.name + "/") }),
+                      appState.prompt("输入 \(name) 确认删除远程分支") == name else { return }
+                let target = "refs/heads/" + name.dropFirst(remote.name.count + 1)
+                appState.execute(["push", "--delete", "--", remote.name, String(target)], title: "永久删除 \(name)？", detail: "此操作会影响所有协作者。")
+            }
+        }
     }
 
     private func tagRow(_ tag: TagInfo) -> some View {
@@ -343,6 +400,16 @@ struct BranchesAndTagsView: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 7)
+        .contentShape(Rectangle())
+        .contextMenu {
+            Menu("推送标签到") {
+                ForEach(appState.remotes) { remote in
+                    Button(remote.name) {
+                        appState.execute(["push", "--", remote.name, "refs/tags/" + tag.name], title: "发布标签 \(tag.name)？", detail: remote.name)
+                    }
+                }
+            }
+        }
     }
 
     private func remoteRow(_ remote: RemoteInfo) -> some View {
@@ -369,6 +436,16 @@ struct BranchesAndTagsView: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 7)
+        .contentShape(Rectangle())
+        .contextMenu {
+            Button("编辑远程地址…") {
+                guard let url = appState.prompt("新的远程地址（请勿嵌入密码或令牌）", value: remote.fetchURL), !url.hasPrefix("-") else { return }
+                appState.execute(["remote", "set-url", remote.name, url], title: "更改 \(remote.name) 地址？", detail: "独立配置的推送地址将保留。")
+            }
+            Button("移除远程…", role: .destructive) {
+                appState.execute(["remote", "remove", remote.name], title: "移除 \(remote.name)？", detail: "同时移除本地的远程跟踪引用。")
+            }
+        }
     }
 
     private func emptyHint(_ text: String) -> some View {
