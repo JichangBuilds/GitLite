@@ -61,6 +61,63 @@ struct WorkspaceTests {
         #expect(AppState.retainedFile(before, in: [first, after, before]) == before)
     }
 
+    @Test func independentOperations() async {
+        let state = workspace()
+        var entered = [String]()
+        await state.runGitAction("/A", "A") {
+            entered.append("A")
+            await state.runGitAction("/A", "重复") { entered.append("重复") }
+            await state.runGitAction("/B", "B") {
+                entered.append("B")
+                #expect(state.busyOperations.count == 2)
+            }
+            #expect(state.busyOperations == ["/A": "A"])
+        }
+        #expect(entered == ["A", "B"] && state.busyOperations.isEmpty)
+    }
+
+    @Test func commitAndPushRoundTrip() async throws {
+        let state = workspace()
+        let runner = state.gitService.runner
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try await runner.runChecked(arguments: ["init", "--bare", "-b", "main", "upstream.git"], in: dir.path)
+        try await runner.runChecked(arguments: ["clone", "upstream.git", "work"], in: dir.path)
+        let work = dir.appendingPathComponent("work")
+        for (key, value) in [("user.name", "Test"), ("user.email", "test@gitlite.local")] {
+            try await runner.runChecked(arguments: ["config", key, value], in: work.path)
+        }
+        try "test\n".write(to: work.appendingPathComponent("file"), atomically: true, encoding: .utf8)
+        state.selection = .repository(work.path)
+        state.commitSummaryText = "测试提交"
+        state.commitBodyText = "测试正文"
+        await state.performCommit(stageAllFirst: true, push: true)
+        let upstream = try await runner.runChecked(arguments: ["log", "-1", "--format=%B"], in: dir.appendingPathComponent("upstream.git").path)
+        #expect(upstream.contains("测试提交\n\n测试正文"))
+        #expect(state.commitSummaryText.isEmpty && state.commitBodyText.isEmpty)
+        state.commitAmend = true
+        for _ in 0..<100 {
+            if !state.commitSummaryText.isEmpty { break }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        #expect(state.commitBodyText == "测试正文")
+        state.commitBodyText = "修改后的正文"
+        state.commitAmend = false
+        #expect(state.commitBodyText == "修改后的正文")
+        try "next\n".write(to: work.appendingPathComponent("file"), atomically: true, encoding: .utf8)
+        let pushed = await state.quickCommit(at: work.path, message: "菜单栏提交", push: true)
+        let latest = try await runner.runChecked(arguments: ["log", "-1", "--format=%s"], in: dir.appendingPathComponent("upstream.git").path)
+        #expect(pushed && latest.contains("菜单栏提交"))
+    }
+
+    @Test func largeDiff() throws {
+        let raw = "diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -0,0 +1,10000 @@\n" + String(repeating: "+line\n", count: 10000)
+        let diff = try #require(GitParsers.parseUnifiedDiff(raw).first)
+        #expect(diff.exceedsPreviewLimit && diff.totalAdditions == 10000)
+        #expect(diff.hunks.first?.splitRows.count == 10000)
+    }
+
     private func workspace() -> AppState {
         AppState(store: RepositoryStore(configURL: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)))
     }
