@@ -358,9 +358,9 @@ public final class GitService: Sendable {
         try await runner.runChecked(arguments: args, in: repoPath, timeoutSeconds: 120)
     }
 
-    public func pull(at repoPath: String, rebase: Bool = false) async throws {
+    public func pull(at repoPath: String, rebase: Bool = false, ffOnly: Bool = false) async throws {
         var args = ["pull"]
-        if rebase { args.append("--rebase") }
+        if ffOnly { args += ["--ff-only", "--no-rebase"] } else { args.append(rebase ? "--rebase" : "--no-rebase") }
         try await runner.runChecked(arguments: args, in: repoPath, timeoutSeconds: 120)
     }
 

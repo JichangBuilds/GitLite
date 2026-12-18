@@ -50,8 +50,8 @@ public struct ToastMessage: Identifiable, Equatable {
 @Observable
 public final class AppState {
     // Services
-    public let gitService: GitService
-    public let scanner: RepositoryScanner
+    public private(set) var gitService: GitService
+    public private(set) var scanner: RepositoryScanner
     public let store: RepositoryStore
 
     // Persisted workspace state
@@ -224,6 +224,10 @@ public final class AppState {
         self.scanner = RepositoryScanner(gitService: gitService)
         self.store = store
 
+        if let path = UserDefaults.standard.string(forKey: "gitBinary"), !path.isEmpty, FileManager.default.isExecutableFile(atPath: path) {
+            self.gitService = GitService(runner: GitCommandRunner(gitExecutablePath: path))
+            self.scanner = RepositoryScanner(gitService: self.gitService)
+        }
         loadInitialState()
         monitorSelection()
         detectExternalTools()
@@ -302,6 +306,7 @@ public final class AppState {
 
     public var menuBarBadgeText: String? {
         guard preferences.showMenuBarBadge else { return nil }
+        if totalConflictedReposCount > 0 { return "!" }
         if totalDirtyFilesCount > 0 {
             return "\(totalDirtyFilesCount)"
         }
@@ -343,11 +348,28 @@ public final class AppState {
         }
 
         Task {
-            await refreshAllSummaries()
+            if UserDefaults.standard.bool(forKey: "autoScan") && !preferences.watchedScanDirectories.isEmpty {
+                await scanDirectories(preferences.watchedScanDirectories, rememberDirectories: false)
+            } else { await refreshAllSummaries() }
             if activeRepositoryPath != nil {
                 await refreshActiveRepository(reloadAllTabs: false)
             }
         }
+    }
+
+    func setGit(_ raw: String) async throws -> String {
+        let value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let path = value.isEmpty ? GitCommandRunner.detectGitExecutable() : value
+        guard path.hasPrefix("/"), busyOperations.isEmpty else { throw GitError.fileOperationFailed("请在 Git 空闲时输入绝对路径") }
+        let runner = GitCommandRunner(gitExecutablePath: path)
+        let version = try await runner.runChecked(arguments: ["--version"], in: "/")
+        guard version.hasPrefix("git version "), busyOperations.isEmpty else { throw GitError.gitNotFound }
+        UserDefaults.standard.set(value, forKey: "gitBinary")
+        gitService = GitService(runner: runner)
+        scanner = RepositoryScanner(gitService: gitService)
+        await refreshAllSummaries()
+        await refreshActiveRepository()
+        return version
     }
 
     public func persistState() {
@@ -599,10 +621,11 @@ public final class AppState {
             persistState()
         }
 
+        let excluded = Set((UserDefaults.standard.string(forKey: "scanExclude") ?? "").split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) })
         let depth = preferences.scanMaxDepth
         let scannerRef = self.scanner
         let discovered = await Task.detached(priority: .userInitiated) {
-            scannerRef.discoverRepositories(in: directories, maxDepth: depth)
+            scannerRef.discoverRepositories(in: directories, maxDepth: depth, excluded: excluded)
         }.value
 
         var newlyAdded = 0
@@ -986,10 +1009,13 @@ public final class AppState {
         }
     }
 
-    public func pullRepo(at path: String? = nil, rebase: Bool = false) async {
+    public func pullRepo(at path: String? = nil, rebase explicit: Bool? = nil) async {
         guard let repoPath = path ?? activeRepositoryPath else { return }
+        let strategy = UserDefaults.standard.string(forKey: "pullStrategy") ?? "merge"
+        let rebase = explicit ?? (strategy == "rebase")
+        let ff = explicit == nil && strategy == "ff"
         await runGitAction(repoPath, rebase ? "正在变基拉取 (Pull --rebase)..." : "正在拉取远程更新 (Pull)...") {
-            try await self.gitService.pull(at: repoPath, rebase: rebase)
+            try await self.gitService.pull(at: repoPath, rebase: rebase, ffOnly: ff)
             self.summaries[repoPath] = await self.gitService.fetchSummary(at: repoPath)
             if self.activeRepositoryPath == repoPath {
                 await self.refreshActiveRepository(reloadAllTabs: false)

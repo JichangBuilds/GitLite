@@ -1,27 +1,79 @@
 import GitLiteCore
 import SwiftUI
+import ServiceManagement
 
 struct SettingsView: View {
     @Bindable var appState: AppState
 
+    @AppStorage("menuOnly") private var menuOnly = false
+    @AppStorage("theme") private var theme = "auto"
+    @AppStorage("pullStrategy") private var strategy = "merge"
+    @AppStorage("wrapLines") private var wrap = true
+    @AppStorage("whiteSpace") private var whitespace = false
+    @AppStorage("diffFont") private var font = "系统等宽"
+    @AppStorage("diffSize") private var size = 12
+    @AppStorage("autoScan") private var autoScan = false
+    @AppStorage("scanExclude") private var exclude = ""
+    @State private var login = SMAppService.mainApp.status == .enabled
+    @State private var git = UserDefaults.standard.string(forKey: "gitBinary") ?? ""
+    @State private var version = ""
+    @State private var failure = ""
+
+    private var general: some View {
+        Form {
+            Toggle("登录时自动启动", isOn: Binding(get: { login }, set: { enabled in
+                Task {
+                    do {
+                        if enabled { try SMAppService.mainApp.register() }
+                        else { try await SMAppService.mainApp.unregister() }
+                        login = SMAppService.mainApp.status == .enabled
+                        if enabled && !login { SMAppService.openSystemSettingsLoginItems() }
+                    } catch { failure = error.localizedDescription }
+                }
+            }))
+            Toggle("仅常驻菜单栏，隐藏 Dock 图标", isOn: $menuOnly)
+                .onChange(of: menuOnly) { DisplayPreferences.apply() }
+            Picker("外观", selection: $theme) {
+                Text("跟随系统").tag("auto")
+                Text("浅色").tag("light")
+                Text("深色").tag("dark")
+            }.onChange(of: theme) { DisplayPreferences.apply() }
+            Picker("默认拉取策略", selection: $strategy) {
+                Text("合并").tag("merge")
+                Text("变基").tag("rebase")
+                Text("仅快进").tag("ff")
+            }
+        }.formStyle(.grouped)
+    }
+
     var body: some View {
         TabView {
+            general.tabItem { Label("通用", systemImage: "gearshape") }
             generalSettingsTab
                 .tabItem {
-                    Label("通用与外部工具", systemImage: "gearshape")
+                    Label("视图与编辑器", systemImage: "gearshape")
                 }
 
             workspaceScanTab
                 .tabItem {
-                    Label("工作区扫描", systemImage: "folder.badge.gearshape")
+                    Label("工作区与 Git", systemImage: "folder.badge.gearshape")
                 }
         }
-        .frame(width: 500, height: 340)
+        .frame(width: 560, height: 500)
+        .alert("设置失败", isPresented: Binding(get: { !failure.isEmpty }, set: { if !$0 { failure = "" } })) {
+            Button("好") { failure = "" }
+        } message: { Text(failure) }
     }
 
     private var generalSettingsTab: some View {
         Form {
             Section("显示与交互") {
+                Picker("Diff 字体", selection: $font) {
+                    ForEach(["系统等宽", "Menlo", "Monaco", "Courier"], id: \.self) { Text($0).tag($0) }
+                }
+                Stepper("字号 \(size) pt", value: $size, in: 11...15)
+                Toggle("自动换行", isOn: $wrap)
+                Toggle("显示空白字符", isOn: $whitespace)
                 Picker("默认 Diff 对比视图", selection: Binding(
                     get: { appState.preferences.diffViewMode },
                     set: {
@@ -116,6 +168,21 @@ struct SettingsView: View {
 
             Divider()
 
+            Toggle("启动时扫描已记录目录", isOn: $autoScan)
+            TextField("额外排除目录名，用英文逗号分隔", text: $exclude)
+            HStack {
+                TextField("自定义 Git 绝对路径，留空自动检测", text: $git)
+                Button("验证并应用") {
+                    Task {
+                        do { version = try await appState.setGit(git) }
+                        catch { failure = error.localizedDescription }
+                    }
+                }
+            }
+            Text(appState.gitService.runner.gitExecutablePath + " · " + version).font(.caption).textSelection(.enabled)
+                .task {
+                    version = (try? await appState.gitService.runner.runChecked(arguments: ["--version"], in: "/")) ?? "未检测到 Git"
+                }
             Text("已记录的工作区父目录")
                 .font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(.secondary)

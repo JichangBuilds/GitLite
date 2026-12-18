@@ -43,6 +43,15 @@ struct WorkspaceTests {
         #expect(state.allSortedRepositories.map(\.name) == ["Z", "B", "A"])
     }
 
+    @Test func gitEnvironmentAndIcon() async throws {
+        let state = workspace()
+        let runner = state.gitService.runner
+        let version = try await runner.runChecked(arguments: ["--version"], in: "/")
+        #expect(version.hasPrefix("git version "))
+        #expect(DisplayPreferences.menuIcon.isTemplate)
+        #expect(DisplayPreferences.menuIcon.size.width == 18)
+    }
+
     private func workspace() -> AppState {
         AppState(store: RepositoryStore(configURL: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)))
     }

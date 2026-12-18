@@ -27,7 +27,7 @@ public final class RepositoryScanner: Sendable {
     }
 
     /// Recursively discovers Git repository root paths inside `rootDirectories` up to `maxDepth`.
-    public func discoverRepositories(in rootDirectories: [String], maxDepth: Int = 3) -> [String] {
+    public func discoverRepositories(in rootDirectories: [String], maxDepth: Int = 3, excluded: Set<String> = []) -> [String] {
         let fm = FileManager.default
         var found: Set<String> = []
 
@@ -46,7 +46,7 @@ public final class RepositoryScanner: Sendable {
             guard let entries = try? fm.contentsOfDirectory(atPath: standardized) else { return }
 
             for name in entries {
-                if name.hasPrefix(".") || Self.ignoredDirectoryNames.contains(name) {
+                if excluded.contains(name) || name.hasPrefix(".") || Self.ignoredDirectoryNames.contains(name) {
                     continue
                 }
                 let childPath = (standardized as NSString).appendingPathComponent(name)

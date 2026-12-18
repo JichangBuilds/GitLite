@@ -30,9 +30,18 @@ func renderIcon(pixelSize: Int) -> Data {
     // macOS Sequoia icon inset (~10% padding for Dock optical alignment)
     let pad = size * 0.085
     let rect = CGRect(x: pad, y: pad, width: size - pad * 2, height: size - pad * 2)
-    let cornerRadius = rect.width * 0.225
-
-    let squircle = CGPath(roundedRect: rect, cornerWidth: cornerRadius, cornerHeight: cornerRadius, transform: nil)
+    // Superellipse with continuous curvature at the shoulder.
+    let squircle = CGMutablePath()
+    func coordinate(_ v: CGFloat) -> CGFloat {
+        copysign(pow(abs(v), 2.0 / 5.0), v)
+    }
+    for step in 0..<720 {
+        let angle = CGFloat(step) * .pi / 360
+        let point = CGPoint(x: rect.midX + rect.width * 0.5 * coordinate(cos(angle)),
+                            y: rect.midY + rect.height * 0.5 * coordinate(sin(angle)))
+        if step == 0 { squircle.move(to: point) } else { squircle.addLine(to: point) }
+    }
+    squircle.closeSubpath()
 
     // Drop shadow
     ctx.saveGState()
@@ -84,6 +93,13 @@ func renderIcon(pixelSize: Int) -> Data {
     ctx.setStrokeColor(CGColor(red: 1, green: 1, blue: 1, alpha: 0.22))
     ctx.setLineWidth(max(1, size * 0.012))
     ctx.strokePath()
+
+    let highlight = CGGradient(colorsSpace: colorSpace, colors: [
+        CGColor(gray: 1, alpha: 0.36), CGColor(gray: 1, alpha: 0)
+    ] as CFArray, locations: [0, 1])!
+    ctx.drawLinearGradient(highlight, start: CGPoint(x: rect.midX, y: rect.maxY),
+                           end: CGPoint(x: rect.midX, y: rect.maxY - max(1, size / 100)), options: [])
+    ctx.setShadow(offset: CGSize(width: 0, height: -size * 0.008), blur: size * 0.014, color: CGColor(gray: 0, alpha: 0.18))
 
     // Git Branch Graph Emblem (crisp white + emerald accent node)
     let cxLeft = rect.minX + rect.width * 0.34

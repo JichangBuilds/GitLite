@@ -6,7 +6,7 @@ final class GitLiteAppDelegate: NSObject, NSApplicationDelegate {
     @MainActor var onReopenMainWindow: (() -> Void)?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        NSApp.setActivationPolicy(.regular)
+        DisplayPreferences.apply()
         NSApp.activate(ignoringOtherApps: true)
     }
 
@@ -181,7 +181,7 @@ struct GitLiteApp: App {
             MenuBarPopoverView(appState: appState)
         } label: {
             HStack(spacing: 3) {
-                Image(systemName: "arrow.triangle.branch")
+                Image(nsImage: DisplayPreferences.menuIcon)
                 if let badge = appState.menuBarBadgeText {
                     Text(badge)
                         .font(.system(size: 11, weight: .semibold, design: .monospaced))
@@ -194,4 +194,36 @@ struct GitLiteApp: App {
             SettingsView(appState: appState)
         }
     }
+}
+
+@MainActor
+enum DisplayPreferences {
+    static func apply() {
+        let defaults = UserDefaults.standard
+        NSApp.setActivationPolicy(defaults.bool(forKey: "menuOnly") ? .accessory : .regular)
+        switch defaults.string(forKey: "theme") {
+        case "light": NSApp.appearance = NSAppearance(named: .aqua)
+        case "dark": NSApp.appearance = NSAppearance(named: .darkAqua)
+        default: NSApp.appearance = nil
+        }
+    }
+
+    static let menuIcon: NSImage = {
+        let image = NSImage(size: NSSize(width: 18, height: 18), flipped: false) { _ in
+            NSColor.black.setStroke()
+            let path = NSBezierPath()
+            path.lineWidth = 1.6
+            path.move(to: CGPoint(x: 5, y: 5))
+            path.line(to: CGPoint(x: 5, y: 13))
+            path.move(to: CGPoint(x: 5, y: 5))
+            path.curve(to: CGPoint(x: 13, y: 11), controlPoint1: CGPoint(x: 6, y: 9), controlPoint2: CGPoint(x: 13, y: 6))
+            for point in [CGPoint(x: 5, y: 3), CGPoint(x: 5, y: 15), CGPoint(x: 13, y: 13)] {
+                path.appendOval(in: CGRect(x: point.x - 2, y: point.y - 2, width: 4, height: 4))
+            }
+            path.stroke()
+            return true
+        }
+        image.isTemplate = true
+        return image
+    }()
 }

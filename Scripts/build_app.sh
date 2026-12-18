@@ -3,7 +3,7 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 APP_NAME="GitLite"
-APP_VERSION="${APP_VERSION:-1.0.0}"
+APP_VERSION="${APP_VERSION:-1.3.0}"
 MIN_MACOS="${MIN_MACOS:-14.0}"
 BUILD_ARCH="${BUILD_ARCH:-universal}" # universal | arm64 | x86_64 | native
 APP_BUNDLE="${ROOT_DIR}/${APP_NAME}.app"

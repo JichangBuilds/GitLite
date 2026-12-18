@@ -485,7 +485,7 @@ struct MainWindowView: View {
                     let behind = appState.activeSummary?.behind ?? 0
                     Label(behind > 0 ? "拉取 (↓\(behind))" : "拉取", systemImage: "arrow.down.circle")
                 } primaryAction: {
-                    Task { await appState.pullRepo(rebase: false) }
+                    Task { await appState.pullRepo() }
                 }
                 .help("拉取远程更新 (Pull · ⌘⇧L；点箭头可选 Pull --rebase)")
 

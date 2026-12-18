@@ -32,8 +32,19 @@ struct CodeText: View {
         if !search.isEmpty, let range = text.range(of: search, options: .caseInsensitive) {
             text[range].backgroundColor = .yellow.opacity(0.45)
         }
+        if whitespace {
+            for index in source.indices.reversed() where source[index] == " " || source[index] == "\t" {
+                let i = text.characters.index(text.startIndex, offsetBy: source.distance(from: source.startIndex, to: index))
+                text.replaceSubrange(i..<text.characters.index(after: i), with: AttributedString(source[index] == " " ? "·" : "→   "))
+            }
+        }
         return text
     }
 
-    var body: some View { Text(styled) }
+    @AppStorage("whiteSpace") private var whitespace = false
+    @AppStorage("diffFont") private var font = "系统等宽"
+    @AppStorage("diffSize") private var size = 12
+    var body: some View {
+        Text(styled).font(font == "系统等宽" ? .system(size: CGFloat(size), design: .monospaced) : .custom(font, size: CGFloat(size)))
+    }
 }
