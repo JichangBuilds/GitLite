@@ -115,6 +115,9 @@ struct WorkingTreeView: View {
                     }
                 }
             }.padding(6).controlSize(.small)
+                .onChange(of: (staged + unstaged).map(\.id)) {
+                    selected.formIntersection((staged + unstaged).map(\.id))
+                }
                 .onChange(of: appState.activeRepositoryPath) { selected = []; folded = []; anchor = nil }
             // File Lists
             if staged.isEmpty && unstaged.isEmpty && conflicted.isEmpty {

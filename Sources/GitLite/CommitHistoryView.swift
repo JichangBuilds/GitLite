@@ -275,11 +275,11 @@ struct CommitHistoryView: View {
                                     HStack(spacing: 6) {
                                         FileStatusBadge(status: file.status)
                                         VStack(alignment: .leading, spacing: 1) {
-                                            Text(file.fileName)
+                                            Text(file.oldPath.map { "\(($0 as NSString).lastPathComponent) → \(file.fileName)" } ?? file.fileName)
                                                 .font(.system(size: 11.5, weight: isSel ? .semibold : .regular))
                                                 .foregroundStyle(.primary)
                                                 .lineLimit(1)
-                                            let dir = URL(fileURLWithPath: file.path).deletingLastPathComponent().path
+                                            let dir = (file.path as NSString).deletingLastPathComponent
                                             if dir != "/" && dir != "." && !dir.isEmpty {
                                                 Text(dir.trimmingCharacters(in: CharacterSet(charactersIn: "/")))
                                                     .font(.system(size: 10))
@@ -381,7 +381,7 @@ private struct CommitGraphRowView: View {
             // Ref pills + Commit Subject
             HStack(spacing: 5) {
                 ForEach(refs.prefix(2)) { ref in
-                    RefBadgePill(ref: ref).frame(maxWidth: 106).help(ref.name)
+                    RefBadgePill(ref: ref).fixedSize().frame(maxWidth: 106, alignment: .leading).clipped().fixedSize(horizontal: true, vertical: false).help(ref.name)
                 }
                 if refs.count > 2 {
                     Text("+\(refs.count - 2)").font(.caption).padding(3)

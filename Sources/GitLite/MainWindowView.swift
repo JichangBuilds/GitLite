@@ -275,7 +275,7 @@ struct MainWindowView: View {
                 Task {
                     appState.summaries[repo.path] = await appState.gitService.fetchSummary(at: repo.path)
                     if appState.activeRepositoryPath == repo.path {
-                        await appState.refreshActiveRepository(reloadAllTabs: true)
+                        await appState.refreshActiveRepository()
                     }
                 }
             }
@@ -351,6 +351,8 @@ struct MainWindowView: View {
                     branchQuickSwitchPopover
                 }
                 .help("快速切换或新建分支")
+            } else {
+                ProgressView().controlSize(.small).frame(width: 24, height: 20)
             }
 
         }
@@ -453,7 +455,7 @@ struct MainWindowView: View {
                         let count = tab == .changes ? appState.activeSummary?.totalDirtyCount : (tab == .stashes ? appState.activeSummary?.stashCount : nil)
                         Text(tab.rawValue + ((count ?? 0) > 0 ? " \(count ?? 0)" : "")).tag(tab)
                     }
-                }.labelsHidden().pickerStyle(.segmented).monospacedDigit()
+                }.labelsHidden().pickerStyle(.segmented).monospacedDigit().fixedSize()
                     .onChange(of: appState.activeTab) { Task { await appState.refreshActiveRepository() } }
             }
             ToolbarItemGroup(placement: .primaryAction) {
@@ -510,7 +512,7 @@ struct MainWindowView: View {
                 .help("推送本地提交到远程 (Push · ⌘⇧P；点箭头可选安全强推)")
 
                 Button {
-                    Task { await appState.refreshActiveRepository(reloadAllTabs: true) }
+                    Task { await appState.refreshActiveRepository() }
                 } label: {
                     Label("刷新", systemImage: "arrow.clockwise")
                 }

@@ -78,7 +78,7 @@ struct GitLiteApp: App {
                 Divider()
 
                 Button("刷新当前仓库") {
-                    Task { await appState.refreshActiveRepository(reloadAllTabs: true) }
+                    Task { await appState.refreshActiveRepository() }
                 }
                 .keyboardShortcut("r", modifiers: .command)
 
@@ -156,21 +156,18 @@ struct GitLiteApp: App {
 
                 Button("提交历史与分支图") {
                     appState.activeTab = .history
-                    Task { await appState.loadCommits() }
                 }
                 .keyboardShortcut("2", modifiers: .command)
                 .disabled(appState.activeRepositoryPath == nil)
 
                 Button("分支与标签") {
                     appState.activeTab = .branches
-                    Task { await appState.loadBranchesTagsAndRemotes() }
                 }
                 .keyboardShortcut("3", modifiers: .command)
                 .disabled(appState.activeRepositoryPath == nil)
 
                 Button("储藏管理") {
                     appState.activeTab = .stashes
-                    Task { await appState.loadStashes() }
                 }
                 .keyboardShortcut("4", modifiers: .command)
                 .disabled(appState.activeRepositoryPath == nil)

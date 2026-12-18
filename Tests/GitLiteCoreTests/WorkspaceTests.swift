@@ -52,6 +52,15 @@ struct WorkspaceTests {
         #expect(DisplayPreferences.menuIcon.size.width == 18)
     }
 
+    @Test func fileSelectionSurvivesIndexChanges() {
+        let first = FileChange(path: "a.png", status: .added, isStaged: false)
+        let before = FileChange(path: "Sources/b.swift", status: .modified, isStaged: true)
+        let after = FileChange(path: before.path, status: .modified, isStaged: false)
+        #expect(after.directoryPath == "Sources")
+        #expect(AppState.retainedFile(before, in: [first, after]) == after)
+        #expect(AppState.retainedFile(before, in: [first, after, before]) == before)
+    }
+
     private func workspace() -> AppState {
         AppState(store: RepositoryStore(configURL: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)))
     }
