@@ -123,13 +123,13 @@ struct MainWindowView: View {
                 }
 
                 Section("本地仓库 (\(appState.repositories.count))") {
-                    if appState.sortedRepositories.isEmpty {
+                    if appState.sidebarFilteredRepositories.isEmpty {
                         Text(appState.repositories.isEmpty ? "暂无仓库，点击下方添加或拖入文件夹" : "无匹配仓库")
                             .font(.system(size: 11.5))
                             .foregroundStyle(.tertiary)
                             .padding(.vertical, 8)
                     } else {
-                        ForEach(appState.sortedRepositories) { repo in
+                        ForEach(appState.sidebarFilteredRepositories) { repo in
                             sidebarRepoRow(repo)
                                 .tag(SidebarSelection.repository(repo.path))
                         }

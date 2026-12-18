@@ -19,7 +19,7 @@ struct MenuBarPopoverView: View {
     @State private var quickCommitMessage: String = ""
 
     private var filteredRepos: [RepositoryItem] {
-        appState.sortedRepositories.filter { repo in
+        appState.allSortedRepositories.filter { repo in
             guard let s = appState.summaries[repo.path] else { return filter == .all }
             switch filter {
             case .all: return true

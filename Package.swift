@@ -23,7 +23,7 @@ let package = Package(
         ),
         .testTarget(
             name: "GitLiteCoreTests",
-            dependencies: ["GitLiteCore"],
+            dependencies: ["GitLiteCore", "GitLite"],
             path: "Tests/GitLiteCoreTests"
         )
     ]

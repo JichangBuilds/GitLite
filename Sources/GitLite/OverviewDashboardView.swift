@@ -17,7 +17,7 @@ struct OverviewDashboardView: View {
     @State private var searchText: String = ""
 
     private var filteredRepos: [RepositoryItem] {
-        appState.sortedRepositories.filter { repo in
+        appState.allSortedRepositories.filter { repo in
             if !searchText.isEmpty {
                 let q = searchText.lowercased()
                 let match = repo.name.lowercased().contains(q)

@@ -69,9 +69,28 @@ public final class AppState {
     public var selectedFile: FileChange?
     public var selectedFileDiff: FileDiff?
     public var isLoadingDiff: Bool = false
-    public var commitSummaryText: String = ""
-    public var commitBodyText: String = ""
-    public var commitAmend: Bool = false
+    private struct Draft: Equatable {
+        var summary = ""
+        var body = ""
+        var amend = false
+    }
+    private var drafts: [String: Draft] = [:]
+    private var draft: Draft {
+        get { activeRepositoryPath.flatMap { drafts[$0] } ?? Draft() }
+        set { if let path = activeRepositoryPath { drafts[path] = newValue } }
+    }
+    public var commitSummaryText: String {
+        get { draft.summary }
+        set { draft.summary = newValue }
+    }
+    public var commitBodyText: String {
+        get { draft.body }
+        set { draft.body = newValue }
+    }
+    public var commitAmend: Bool {
+        get { draft.amend }
+        set { draft.amend = newValue }
+    }
 
     // Active repository history & commit graph state
     public var commits: [CommitInfo] = []
@@ -151,21 +170,19 @@ public final class AppState {
         return workingStatus?.summary ?? summaries[path]
     }
 
-    public var sortedRepositories: [RepositoryItem] {
-        let filtered: [RepositoryItem]
-        let q = sidebarSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        if q.isEmpty {
-            filtered = repositories
-        } else {
-            filtered = repositories.filter {
-                $0.name.lowercased().contains(q) ||
-                $0.path.lowercased().contains(q) ||
-                (summaries[$0.path]?.branchName.lowercased().contains(q) ?? false)
-            }
-        }
-        return filtered.sorted { lhs, rhs in
+    public var allSortedRepositories: [RepositoryItem] {
+        repositories.sorted { lhs, rhs in
             if lhs.isPinned != rhs.isPinned { return lhs.isPinned }
             return lhs.name.localizedStandardCompare(rhs.name) == .orderedAscending
+        }
+    }
+
+    public var sidebarFilteredRepositories: [RepositoryItem] {
+        let q = sidebarSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        return allSortedRepositories.filter {
+            q.isEmpty || $0.name.localizedCaseInsensitiveContains(q) ||
+            $0.path.localizedCaseInsensitiveContains(q) ||
+            (summaries[$0.path]?.branchName.localizedCaseInsensitiveContains(q) ?? false)
         }
     }
 
@@ -380,6 +397,7 @@ public final class AppState {
     public func removeRepository(path: String) {
         repositories.removeAll { $0.path == path }
         summaries.removeValue(forKey: path)
+        drafts[path] = nil
         if activeRepositoryPath == path {
             selection = .overview
             clearActiveRepoTransientState()
@@ -651,6 +669,7 @@ public final class AppState {
         }
         let body = commitBodyText.trimmingCharacters(in: .whitespacesAndNewlines)
         let fullMessage = body.isEmpty ? summaryLine : "\(summaryLine)\n\n\(body)"
+        let submitted = draft
         let isAmend = commitAmend
 
         await runGitAction(isAmend ? "正在修正上次提交..." : "正在提交变更...") {
@@ -658,9 +677,7 @@ public final class AppState {
                 try await self.gitService.stageAll(at: repoPath)
             }
             _ = try await self.gitService.commit(at: repoPath, message: fullMessage, amend: isAmend)
-            self.commitSummaryText = ""
-            self.commitBodyText = ""
-            self.commitAmend = false
+            if self.drafts[repoPath] == submitted { self.drafts[repoPath] = nil }
             await self.refreshActiveRepository(reloadAllTabs: true)
             self.showToast(.success, isAmend ? "已修正上次提交" : "提交成功：\(summaryLine)")
         }
