@@ -95,6 +95,7 @@ struct RefBadgePill: View {
             Text(ref.name)
                 .font(.system(size: 10.5, weight: .semibold))
                 .lineLimit(1)
+                .truncationMode(.middle)
         }
         .foregroundStyle(tint)
         .padding(.horizontal, 6)
@@ -107,6 +108,8 @@ struct RefBadgePill: View {
             Capsule()
                 .strokeBorder(tint.opacity(0.32), lineWidth: 0.75)
         )
+        .frame(maxWidth: 124, alignment: .leading)
+        .fixedSize(horizontal: false, vertical: true)
     }
 }
 

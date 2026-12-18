@@ -645,6 +645,20 @@ public struct AppPreferences: Codable, Hashable, Sendable {
     public var repositoryOrder: String?
     public var scanMaxDepth: Int
     public var watchedScanDirectories: [String]
+    public var appearanceMode: String
+    public var menuBarOnly: Bool
+    public var pullStrategy: String
+    public var wrapDiffLines: Bool
+    public var showWhitespace: Bool
+    public var diffFontName: String
+    public var diffFontSize: Int
+    public var autoScanOnLaunch: Bool
+    public var scanExcludeNames: String
+    public var customGitPath: String
+    public var treeViewMode: Bool
+    public var showCommitAvatar: Bool
+    public var showCommitHash: Bool
+    public var menuBarFilter: String
 
     public init(
         diffViewMode: DiffViewMode = .split,
@@ -652,16 +666,80 @@ public struct AppPreferences: Codable, Hashable, Sendable {
         preferredTerminalId: String? = nil,
         preferredEditorId: String? = nil,
         showMenuBarBadge: Bool = true,
+        repositoryOrder: String? = nil,
         scanMaxDepth: Int = 3,
-        watchedScanDirectories: [String] = []
+        watchedScanDirectories: [String] = [],
+        appearanceMode: String = "auto",
+        menuBarOnly: Bool = false,
+        pullStrategy: String = "merge",
+        wrapDiffLines: Bool = true,
+        showWhitespace: Bool = false,
+        diffFontName: String = "系统等宽",
+        diffFontSize: Int = 12,
+        autoScanOnLaunch: Bool = false,
+        scanExcludeNames: String = "",
+        customGitPath: String = "",
+        treeViewMode: Bool = false,
+        showCommitAvatar: Bool = true,
+        showCommitHash: Bool = true,
+        menuBarFilter: String = "全部"
     ) {
         self.diffViewMode = diffViewMode
         self.autoFetchInterval = autoFetchInterval
         self.preferredTerminalId = preferredTerminalId
         self.preferredEditorId = preferredEditorId
         self.showMenuBarBadge = showMenuBarBadge
+        self.repositoryOrder = repositoryOrder
         self.scanMaxDepth = scanMaxDepth
         self.watchedScanDirectories = watchedScanDirectories
+        self.appearanceMode = appearanceMode
+        self.menuBarOnly = menuBarOnly
+        self.pullStrategy = pullStrategy
+        self.wrapDiffLines = wrapDiffLines
+        self.showWhitespace = showWhitespace
+        self.diffFontName = diffFontName
+        self.diffFontSize = diffFontSize
+        self.autoScanOnLaunch = autoScanOnLaunch
+        self.scanExcludeNames = scanExcludeNames
+        self.customGitPath = customGitPath
+        self.treeViewMode = treeViewMode
+        self.showCommitAvatar = showCommitAvatar
+        self.showCommitHash = showCommitHash
+        self.menuBarFilter = menuBarFilter
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case diffViewMode, autoFetchInterval, preferredTerminalId, preferredEditorId
+        case showMenuBarBadge, repositoryOrder, scanMaxDepth, watchedScanDirectories
+        case appearanceMode, menuBarOnly, pullStrategy, wrapDiffLines, showWhitespace
+        case diffFontName, diffFontSize, autoScanOnLaunch, scanExcludeNames, customGitPath
+        case treeViewMode, showCommitAvatar, showCommitHash, menuBarFilter
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        diffViewMode = try c.decodeIfPresent(DiffViewMode.self, forKey: .diffViewMode) ?? .split
+        autoFetchInterval = try c.decodeIfPresent(AutoFetchInterval.self, forKey: .autoFetchInterval) ?? .off
+        preferredTerminalId = try c.decodeIfPresent(String.self, forKey: .preferredTerminalId)
+        preferredEditorId = try c.decodeIfPresent(String.self, forKey: .preferredEditorId)
+        showMenuBarBadge = try c.decodeIfPresent(Bool.self, forKey: .showMenuBarBadge) ?? true
+        repositoryOrder = try c.decodeIfPresent(String.self, forKey: .repositoryOrder)
+        scanMaxDepth = try c.decodeIfPresent(Int.self, forKey: .scanMaxDepth) ?? 3
+        watchedScanDirectories = try c.decodeIfPresent([String].self, forKey: .watchedScanDirectories) ?? []
+        appearanceMode = try c.decodeIfPresent(String.self, forKey: .appearanceMode) ?? "auto"
+        menuBarOnly = try c.decodeIfPresent(Bool.self, forKey: .menuBarOnly) ?? false
+        pullStrategy = try c.decodeIfPresent(String.self, forKey: .pullStrategy) ?? "merge"
+        wrapDiffLines = try c.decodeIfPresent(Bool.self, forKey: .wrapDiffLines) ?? true
+        showWhitespace = try c.decodeIfPresent(Bool.self, forKey: .showWhitespace) ?? false
+        diffFontName = try c.decodeIfPresent(String.self, forKey: .diffFontName) ?? "系统等宽"
+        diffFontSize = try c.decodeIfPresent(Int.self, forKey: .diffFontSize) ?? 12
+        autoScanOnLaunch = try c.decodeIfPresent(Bool.self, forKey: .autoScanOnLaunch) ?? false
+        scanExcludeNames = try c.decodeIfPresent(String.self, forKey: .scanExcludeNames) ?? ""
+        customGitPath = try c.decodeIfPresent(String.self, forKey: .customGitPath) ?? ""
+        treeViewMode = try c.decodeIfPresent(Bool.self, forKey: .treeViewMode) ?? false
+        showCommitAvatar = try c.decodeIfPresent(Bool.self, forKey: .showCommitAvatar) ?? true
+        showCommitHash = try c.decodeIfPresent(Bool.self, forKey: .showCommitHash) ?? true
+        menuBarFilter = try c.decodeIfPresent(String.self, forKey: .menuBarFilter) ?? "全部"
     }
 }
 

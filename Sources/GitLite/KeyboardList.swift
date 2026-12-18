@@ -11,7 +11,8 @@ struct KeyboardList<Item: Identifiable, Content: View>: View {
     private func move(_ delta: Int) -> KeyPress.Result {
         guard !items.isEmpty else { return .ignored }
         let current = items.firstIndex { $0.id == selected?.id } ?? -1
-        select(items[min(items.count - 1, max(0, current + delta))])
+        let targetIndex = current < 0 ? (delta > 0 ? 0 : items.count - 1) : min(items.count - 1, max(0, current + delta))
+        select(items[targetIndex])
         return .handled
     }
 
@@ -19,6 +20,7 @@ struct KeyboardList<Item: Identifiable, Content: View>: View {
         ScrollViewReader { proxy in
             ScrollView { content() }
                 .focusable()
+                .focusEffectDisabled()
                 .focused($focused)
                 .simultaneousGesture(TapGesture().onEnded { focused = true })
                 .onKeyPress(.upArrow) { move(-1) }

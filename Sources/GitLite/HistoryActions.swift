@@ -3,42 +3,30 @@ import GitLiteCore
 import SwiftUI
 
 extension AppState {
-    func prompt(_ title: String, value: String = "") -> String? {
-        let alert = NSAlert()
-        alert.messageText = title
-        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 360, height: 24))
-        field.stringValue = value
-        alert.accessoryView = field
-        alert.window.initialFirstResponder = field
-        alert.addButton(withTitle: "确定")
-        alert.addButton(withTitle: "取消")
-        let response = alert.runModal()
-        let result = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        return response == .alertFirstButtonReturn && !result.isEmpty ? result : nil
-    }
-
     func inspectHistory(file: String? = nil, commit: CommitInfo? = nil) async {
         guard let path = activeRepositoryPath else { return }
         do {
             let content: String
             if let file {
                 content = try await gitService.fileHistory(at: path, file: file)
+                activeTextViewerSheet = TextViewerSheetState(
+                    title: "文件提交历史",
+                    subtitle: file,
+                    content: content,
+                    isDiff: false
+                )
             } else if let commit {
                 content = try await gitService.runner.runChecked(arguments: ["diff", "--no-ext-diff", commit.hash, "--"], in: path)
-            } else { return }
-            let alert = NSAlert()
-            alert.messageText = file.map { "文件历史 · " + $0 } ?? "与工作区比较 · \(commit?.shortHash ?? "")（已跟踪文件）"
-            let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 680, height: 420))
-            scroll.hasVerticalScroller = true
-            let text = NSTextView(frame: scroll.bounds)
-            text.isEditable = false
-            text.isVerticallyResizable = true
-            text.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
-            text.string = content.isEmpty ? "暂无记录或差异" : content
-            scroll.documentView = text
-            alert.accessoryView = scroll
-            alert.runModal()
-        } catch { handleError(error) }
+                activeTextViewerSheet = TextViewerSheetState(
+                    title: "与当前工作区比较",
+                    subtitle: "提交 \(commit.shortHash) · \(commit.subject)（仅包含已跟踪文件）",
+                    content: content,
+                    isDiff: true
+                )
+            }
+        } catch {
+            handleError(error)
+        }
     }
 
     func export(_ commit: CommitInfo) async {
@@ -53,8 +41,9 @@ extension AppState {
         } catch { handleError(error) }
     }
 
-    func execute(_ args: [String], title: String, detail: String) {
-        guard let path = activeRepositoryPath, confirm(title, "\(path)\n\(detail)") else { return }
+    func execute(_ args: [String], title: String, detail: String, requireConfirmation: Bool = true) {
+        guard let path = activeRepositoryPath else { return }
+        if requireConfirmation && !confirm(title, "\(path)\n\(detail)") { return }
         Task {
             await runGitAction(path, title) {
                 try await self.gitService.runner.runChecked(arguments: args, in: path, timeoutSeconds: 120)
@@ -79,8 +68,16 @@ struct HistoryActions: View {
             Button("Soft · 保留暂存区") { reset("soft", "移动分支，保留暂存区和工作区。") }
             Button("Mixed · 保留工作区") { reset("mixed", "重置暂存区，保留工作区。") }
             Button("Hard · 丢弃本地更改…", role: .destructive) {
-                if state.prompt("将丢弃工作区和暂存区改动。输入 \(commit.shortHash) 确认") == commit.shortHash {
-                    reset("hard", "未保存的改动无法恢复。")
+                state.activeInputSheet = InputDialogState(
+                    title: "确认硬重置 (Reset --hard)？",
+                    message: "将把当前分支 “\(state.activeSummary?.branchName ?? "")” 强制重置到 \(commit.shortHash)，工作区与暂存区所有未提交改动都将永久丢失。",
+                    primaryLabel: "输入 \(commit.shortHash) 以确认",
+                    primaryPlaceholder: commit.shortHash,
+                    requiredMatch: commit.shortHash,
+                    confirmTitle: "强制硬重置",
+                    isDestructive: true
+                ) { _, _ in
+                    state.execute(["reset", "--hard", commit.hash], title: "正在硬重置到 \(commit.shortHash)...", detail: "", requireConfirmation: false)
                 }
             }
         }.disabled(state.activeSummary?.isDetachedHead != false || state.activeSummary?.hasSpecialOperation == true)

@@ -53,45 +53,59 @@ struct OverviewDashboardView: View {
                 }
                 Spacer()
 
-                Button {
-                    appState.chooseAndScanDirectory()
-                } label: {
-                    Label("扫描工作目录", systemImage: "folder.badge.gearshape")
-                }
-                .controlSize(.regular)
+                HStack(spacing: 8) {
+                    Menu {
+                        Button {
+                            appState.chooseAndAddRepository()
+                        } label: {
+                            Label("添加单个仓库…", systemImage: "plus")
+                        }
+                        Button {
+                            appState.chooseAndScanDirectory()
+                        } label: {
+                            Label("扫描工作目录…", systemImage: "folder.badge.gearshape")
+                        }
+                    } label: {
+                        Label("添加仓库", systemImage: "plus")
+                    } primaryAction: {
+                        appState.chooseAndAddRepository()
+                    }
+                    .controlSize(.regular)
+                    .fixedSize()
+                    .help("添加本地仓库（下拉可批量扫描工作目录）")
 
-                Button {
-                    appState.chooseAndAddRepository()
-                } label: {
-                    Label("添加仓库", systemImage: "plus")
-                }
-                .controlSize(.regular)
+                    Menu {
+                        Button {
+                            Task { await appState.fetchAllRepositories() }
+                        } label: {
+                            Label("全部获取 (Fetch All)", systemImage: "arrow.triangle.2.circlepath")
+                        }
+                        Button {
+                            Task { await appState.pullAllRepositories() }
+                        } label: {
+                            Label("安全批量拉取 (Pull All)", systemImage: "arrow.down.to.line")
+                        }
+                        .disabled(appState.isPullingAll)
+                    } label: {
+                        Label("批量同步", systemImage: "arrow.down.circle")
+                    } primaryAction: {
+                        Task { await appState.fetchAllRepositories() }
+                    }
+                    .disabled(appState.repositories.isEmpty)
+                    .controlSize(.regular)
+                    .fixedSize()
+                    .help("一键全部 Fetch（下拉可选安全批量 Pull）")
 
-                Button {
-                    Task { await appState.pullAllRepositories() }
-                } label: {
-                    Label("全部 Pull", systemImage: "arrow.down.to.line")
+                    Button {
+                        Task { await appState.refreshAllSummaries() }
+                    } label: {
+                        Label("全部刷新", systemImage: "arrow.clockwise")
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(appState.isRefreshingAll || appState.repositories.isEmpty)
+                    .controlSize(.regular)
+                    .fixedSize()
                 }
-                .disabled(appState.isPullingAll || appState.repositories.isEmpty)
-                .help("拉取全部仓库的远程更新 (Pull)")
-                .controlSize(.regular)
-
-                Button {
-                    Task { await appState.fetchAllRepositories() }
-                } label: {
-                    Label("全部 Fetch", systemImage: "arrow.down.circle")
-                }
-                .disabled(appState.repositories.isEmpty)
-                .controlSize(.regular)
-
-                Button {
-                    Task { await appState.refreshAllSummaries() }
-                } label: {
-                    Label("全部刷新", systemImage: "arrow.clockwise")
-                }
-                .buttonStyle(.borderedProminent)
-                .disabled(appState.isRefreshingAll || appState.repositories.isEmpty)
-                .controlSize(.regular)
             }
             .padding(.horizontal, 18)
             .padding(.vertical, 14)

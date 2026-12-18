@@ -53,9 +53,21 @@ struct BranchesAndTagsView: View {
                         }
                     }
                     Button("新增远程…") {
-                        guard let name = appState.prompt("远程名称"), !name.hasPrefix("-"),
-                              let url = appState.prompt("远程地址（请勿嵌入密码或令牌）"), !url.hasPrefix("-") else { return }
-                        appState.execute(["remote", "add", name, url], title: "添加远程 \(name)？", detail: "将写入此仓库的配置。")
+                        appState.activeInputSheet = InputDialogState(
+                            title: "新增远程仓库 (Remote)",
+                            message: "为当前仓库添加一个新的远程别名和地址，请勿在 URL 中直接嵌入密码或令牌。",
+                            primaryLabel: "远程名称",
+                            primaryPlaceholder: "例如：upstream",
+                            secondaryLabel: "远程地址",
+                            secondaryPlaceholder: "例如：git@github.com:org/repo.git",
+                            confirmTitle: "添加远程"
+                        ) { name, url in
+                            guard !name.hasPrefix("-"), !url.hasPrefix("-") else {
+                                appState.showToast(.error, "远程名称或地址不能以 - 开头")
+                                return
+                            }
+                            appState.execute(["remote", "add", name, url], title: "正在添加远程 \(name)…", detail: "", requireConfirmation: false)
+                        }
                     }
                     Menu("推送全部标签到") {
                         ForEach(appState.remotes) { remote in
@@ -301,8 +313,17 @@ struct BranchesAndTagsView: View {
         .contentShape(Rectangle())
         .contextMenu {
             Button("重命名…") {
-                guard let name = appState.prompt("新的分支名", value: branch.name), !name.hasPrefix("-") else { return }
-                appState.execute(["branch", "-m", "--", branch.name, name], title: "重命名分支？", detail: branch.name + " → " + name)
+                appState.activeInputSheet = InputDialogState(
+                    title: "重命名本地分支",
+                    message: "将本地分支 “\(branch.name)” 重命名为新名称。",
+                    primaryLabel: "新分支名",
+                    primaryPlaceholder: "输入新的分支名称",
+                    primaryInitial: branch.name,
+                    confirmTitle: "重命名"
+                ) { name, _ in
+                    guard !name.hasPrefix("-"), name != branch.name else { return }
+                    appState.execute(["branch", "-m", "--", branch.name, name], title: "正在重命名分支…", detail: "", requireConfirmation: false)
+                }
             }
             if !branch.isCurrent {
                 Button("变基当前分支到此分支…") {
@@ -359,10 +380,22 @@ struct BranchesAndTagsView: View {
             }
             Button("删除远程分支…", role: .destructive) {
                 let name = String(branch.fullName.dropFirst("refs/remotes/".count))
-                guard let remote = appState.remotes.sorted(by: { $0.name.count > $1.name.count }).first(where: { name.hasPrefix($0.name + "/") }),
-                      appState.prompt("输入 \(name) 确认删除远程分支") == name else { return }
+                guard let remote = appState.remotes.sorted(by: { $0.name.count > $1.name.count }).first(where: { name.hasPrefix($0.name + "/") }) else {
+                    appState.showToast(.error, "未找到对应的远程仓库配置")
+                    return
+                }
                 let target = "refs/heads/" + name.dropFirst(remote.name.count + 1)
-                appState.execute(["push", "--delete", "--", remote.name, String(target)], title: "永久删除 \(name)？", detail: "此操作会影响所有协作者。")
+                appState.activeInputSheet = InputDialogState(
+                    title: "永久删除远程分支？",
+                    message: "将从远程 “\(remote.name)” 永久删除分支 \(name)，此操作会影响所有协作者且无法直接撤销。",
+                    primaryLabel: "输入 \(name) 以确认删除",
+                    primaryPlaceholder: name,
+                    requiredMatch: name,
+                    confirmTitle: "永久删除",
+                    isDestructive: true
+                ) { _, _ in
+                    appState.execute(["push", "--delete", "--", remote.name, String(target)], title: "正在删除远程分支 \(name)…", detail: "", requireConfirmation: false)
+                }
             }
         }
     }
@@ -439,8 +472,20 @@ struct BranchesAndTagsView: View {
         .contentShape(Rectangle())
         .contextMenu {
             Button("编辑远程地址…") {
-                guard let url = appState.prompt("新的远程地址（请勿嵌入密码或令牌）", value: remote.fetchURL), !url.hasPrefix("-") else { return }
-                appState.execute(["remote", "set-url", remote.name, url], title: "更改 \(remote.name) 地址？", detail: "独立配置的推送地址将保留。")
+                appState.activeInputSheet = InputDialogState(
+                    title: "编辑远程地址 (\(remote.name))",
+                    message: "修改 \(remote.name) 的拉取/推送地址，请勿嵌入密码或个人令牌。独立配置的 pushurl 将保留。",
+                    primaryLabel: "新的远程地址",
+                    primaryPlaceholder: "git@github.com:org/repo.git",
+                    primaryInitial: remote.fetchURL,
+                    confirmTitle: "保存地址"
+                ) { url, _ in
+                    guard !url.hasPrefix("-") else {
+                        appState.showToast(.error, "远程地址不能以 - 开头")
+                        return
+                    }
+                    appState.execute(["remote", "set-url", remote.name, url], title: "正在更新 \(remote.name) 地址…", detail: "", requireConfirmation: false)
+                }
             }
             Button("移除远程…", role: .destructive) {
                 appState.execute(["remote", "remove", remote.name], title: "移除 \(remote.name)？", detail: "同时移除本地的远程跟踪引用。")

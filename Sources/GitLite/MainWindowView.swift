@@ -52,6 +52,12 @@ struct MainWindowView: View {
         }
         .frame(minWidth: 960, minHeight: 620)
         .sheet(isPresented: $appState.showPalette) { CommandPalette(state: appState) }
+        .sheet(item: $appState.activeInputSheet) { state in
+            InputDialogSheet(state: state)
+        }
+        .sheet(item: $appState.activeTextViewerSheet) { state in
+            TextViewerSheet(state: state)
+        }
         .sheet(isPresented: $appState.showNewBranchSheet) {
             NewBranchSheet(appState: appState)
         }
@@ -74,11 +80,30 @@ struct MainWindowView: View {
 
     private var sidebarView: some View {
         VStack(spacing: 0) {
-            // Search box
+            // Search & Sort row
             HStack(spacing: 6) {
-                Image(systemName: "magnifyingglass")
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
+                HStack(spacing: 6) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                    TextField("过滤仓库...", text: $appState.sidebarSearchQuery)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 12))
+                    if !appState.sidebarSearchQuery.isEmpty {
+                        Button {
+                            appState.sidebarSearchQuery = ""
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .font(.system(size: 11))
+                                .foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 5)
+                .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+
                 Menu {
                     ForEach(["名称 A-Z", "有改动优先", "最近提交"], id: \.self) { option in
                         Button {
@@ -87,27 +112,23 @@ struct MainWindowView: View {
                         } label: {
                             if (appState.preferences.repositoryOrder ?? "名称 A-Z") == option {
                                 Label(option, systemImage: "checkmark")
-                            } else { Text(option) }
+                            } else {
+                                Text(option)
+                            }
                         }
                     }
-                } label: { Image(systemName: "arrow.up.arrow.down") }.fixedSize()
-                TextField("过滤仓库...", text: $appState.sidebarSearchQuery)
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 12))
-                if !appState.sidebarSearchQuery.isEmpty {
-                    Button {
-                        appState.sidebarSearchQuery = ""
-                    } label: {
-                        Image(systemName: "xmark.circle.fill")
-                            .font(.system(size: 11))
-                            .foregroundStyle(.secondary)
-                    }
-                    .buttonStyle(.plain)
+                } label: {
+                    Image(systemName: "arrow.up.arrow.down")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle((appState.preferences.repositoryOrder ?? "名称 A-Z") == "名称 A-Z" ? .secondary : Color.accentColor)
+                        .frame(width: 24, height: 24)
+                        .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
                 }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .help("排序方式：\(appState.preferences.repositoryOrder ?? "名称 A-Z")")
             }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 5)
-            .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 7))
             .padding(.horizontal, 10)
             .padding(.top, 8)
             .padding(.bottom, 6)
@@ -233,16 +254,16 @@ struct MainWindowView: View {
                     } else {
                         HStack(spacing: 3) {
                             if summary.conflictedCount > 0 {
-                                CompactBadge(text: "!\(summary.conflictedCount)", color: .pink)
+                                CompactBadge(text: "!\(summary.conflictedCount)", color: GitLiteTheme.warning)
                             }
                             if summary.totalDirtyCount > 0 {
                                 CompactBadge(text: "\(summary.totalDirtyCount)", color: .orange)
                             }
                             if summary.ahead > 0 {
-                                CompactBadge(text: "↑\(summary.ahead)", color: .blue)
+                                CompactBadge(text: "↑\(summary.ahead)", color: GitLiteTheme.push)
                             }
                             if summary.behind > 0 {
-                                CompactBadge(text: "↓\(summary.behind)", color: .green)
+                                CompactBadge(text: "↓\(summary.behind)", color: GitLiteTheme.pull)
                             }
                         }
                     }
@@ -261,7 +282,8 @@ struct MainWindowView: View {
                     Spacer()
                     Label("\(stashCount)", systemImage: "tray")
                         .font(.system(size: 9.5))
-                        .foregroundStyle(.teal)
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
                 }
             }
         }
@@ -456,7 +478,9 @@ struct MainWindowView: View {
                         Text(tab.rawValue + ((count ?? 0) > 0 ? " \(count ?? 0)" : "")).tag(tab)
                     }
                 }.labelsHidden().pickerStyle(.segmented).monospacedDigit().fixedSize()
-                    .onChange(of: appState.activeTab) { Task { await appState.refreshActiveRepository() } }
+                    .onChange(of: appState.activeTab) { _, newTab in
+                        Task { await appState.loadTabIfNeeded(newTab) }
+                    }
             }
             ToolbarItemGroup(placement: .primaryAction) {
                 Menu {

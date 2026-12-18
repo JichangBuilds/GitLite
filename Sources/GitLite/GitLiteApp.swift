@@ -195,10 +195,16 @@ struct GitLiteApp: App {
 
 @MainActor
 enum DisplayPreferences {
-    static func apply() {
-        let defaults = UserDefaults.standard
-        NSApp.setActivationPolicy(defaults.bool(forKey: "menuOnly") ? .accessory : .regular)
-        switch defaults.string(forKey: "theme") {
+    private static var lastPreferences: AppPreferences?
+
+    static func apply(_ preferences: AppPreferences? = nil) {
+        if let preferences { lastPreferences = preferences }
+        let effective = preferences ?? lastPreferences
+        let menuOnly = effective?.menuBarOnly ?? UserDefaults.standard.bool(forKey: "menuOnly")
+        let theme = effective?.appearanceMode ?? UserDefaults.standard.string(forKey: "theme") ?? "auto"
+        guard NSApp != nil else { return }
+        NSApp.setActivationPolicy(menuOnly ? .accessory : .regular)
+        switch theme {
         case "light": NSApp.appearance = NSAppearance(named: .aqua)
         case "dark": NSApp.appearance = NSAppearance(named: .darkAqua)
         default: NSApp.appearance = nil
@@ -208,16 +214,30 @@ enum DisplayPreferences {
     static let menuIcon: NSImage = {
         let image = NSImage(size: NSSize(width: 18, height: 18), flipped: false) { _ in
             NSColor.black.setStroke()
-            let path = NSBezierPath()
-            path.lineWidth = 1.6
-            path.move(to: CGPoint(x: 5, y: 5))
-            path.line(to: CGPoint(x: 5, y: 13))
-            path.move(to: CGPoint(x: 5, y: 5))
-            path.curve(to: CGPoint(x: 13, y: 11), controlPoint1: CGPoint(x: 6, y: 9), controlPoint2: CGPoint(x: 13, y: 6))
-            for point in [CGPoint(x: 5, y: 3), CGPoint(x: 5, y: 15), CGPoint(x: 13, y: 13)] {
-                path.appendOval(in: CGRect(x: point.x - 2, y: point.y - 2, width: 4, height: 4))
+            let stroke = NSBezierPath()
+            stroke.lineWidth = 1.65
+            stroke.lineCapStyle = .round
+            stroke.lineJoinStyle = .round
+
+            // Main vertical branch line between bottom (5, 3.5) and top-left (5, 14.5) nodes
+            stroke.move(to: CGPoint(x: 5.0, y: 5.5))
+            stroke.line(to: CGPoint(x: 5.0, y: 12.5))
+
+            // Smooth monotonically rising S-curve to top-right node (13, 12.5)
+            stroke.move(to: CGPoint(x: 5.0, y: 5.5))
+            stroke.curve(
+                to: CGPoint(x: 13.0, y: 10.5),
+                controlPoint1: CGPoint(x: 5.0, y: 8.0),
+                controlPoint2: CGPoint(x: 13.0, y: 8.0)
+            )
+            stroke.stroke()
+
+            let nodes = NSBezierPath()
+            nodes.lineWidth = 1.65
+            for point in [CGPoint(x: 5.0, y: 3.5), CGPoint(x: 5.0, y: 14.5), CGPoint(x: 13.0, y: 12.5)] {
+                nodes.appendOval(in: CGRect(x: point.x - 2.0, y: point.y - 2.0, width: 4.0, height: 4.0))
             }
-            path.stroke()
+            nodes.stroke()
             return true
         }
         image.isTemplate = true

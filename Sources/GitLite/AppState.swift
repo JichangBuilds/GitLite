@@ -192,12 +192,17 @@ public final class AppState {
 
     // Sheets triggers
     var showPalette = false
+    var activeInputSheet: InputDialogState?
+    var activeTextViewerSheet: TextViewerSheetState?
     public var showNewBranchSheet: Bool = false
     public var newBranchStartPoint: String?
     public var showNewTagSheet: Bool = false
     public var newTagTargetHash: String = "HEAD"
     public var showNewStashSheet: Bool = false
     public var showScanWorkspaceSheet: Bool = false
+
+    private var loadedTabs: Set<RepoTab> = []
+    private var branchesLoaded: Bool = false
 
     private var toastDismissTask: Task<Void, Never>?
     private var autoFetchTask: Task<Void, Never>?
@@ -224,11 +229,15 @@ public final class AppState {
         self.scanner = RepositoryScanner(gitService: gitService)
         self.store = store
 
-        if let path = UserDefaults.standard.string(forKey: "gitBinary"), !path.isEmpty, FileManager.default.isExecutableFile(atPath: path) {
-            self.gitService = GitService(runner: GitCommandRunner(gitExecutablePath: path))
+        loadInitialState()
+        let customGit = preferences.customGitPath.isEmpty
+            ? (UserDefaults.standard.string(forKey: "gitBinary") ?? "")
+            : preferences.customGitPath
+        if !customGit.isEmpty, FileManager.default.isExecutableFile(atPath: customGit) {
+            self.gitService = GitService(runner: GitCommandRunner(gitExecutablePath: customGit))
             self.scanner = RepositoryScanner(gitService: self.gitService)
         }
-        loadInitialState()
+        DisplayPreferences.apply(preferences)
         monitorSelection()
         detectExternalTools()
         setupAppActivationObserver()
@@ -338,7 +347,29 @@ public final class AppState {
     private func loadInitialState() {
         let persisted = store.load()
         self.repositories = persisted.repositories
-        self.preferences = persisted.preferences
+        var prefs = persisted.preferences
+        // One-time compatibility fallback from legacy UserDefaults keys if config.json has default values
+        let defaults = UserDefaults.standard
+        if prefs.appearanceMode == "auto", let legacyTheme = defaults.string(forKey: "theme"), !legacyTheme.isEmpty {
+            prefs.appearanceMode = legacyTheme
+        }
+        if !prefs.menuBarOnly && defaults.bool(forKey: "menuOnly") {
+            prefs.menuBarOnly = true
+        }
+        if prefs.pullStrategy == "merge", let legacyPull = defaults.string(forKey: "pullStrategy"), !legacyPull.isEmpty {
+            prefs.pullStrategy = legacyPull
+        }
+        if prefs.diffFontName == "系统等宽", let legacyFont = defaults.string(forKey: "diffFont"), !legacyFont.isEmpty {
+            prefs.diffFontName = legacyFont
+        }
+        if prefs.diffFontSize == 12 {
+            let legacySize = defaults.integer(forKey: "diffSize")
+            if (11...15).contains(legacySize) { prefs.diffFontSize = legacySize }
+        }
+        if prefs.customGitPath.isEmpty, let legacyGit = defaults.string(forKey: "gitBinary"), !legacyGit.isEmpty {
+            prefs.customGitPath = legacyGit
+        }
+        self.preferences = prefs
 
         if let lastPath = persisted.lastSelectedRepositoryPath,
            repositories.contains(where: { $0.path == lastPath }) {
@@ -348,7 +379,7 @@ public final class AppState {
         }
 
         Task {
-            if UserDefaults.standard.bool(forKey: "autoScan") && !preferences.watchedScanDirectories.isEmpty {
+            if preferences.autoScanOnLaunch && !preferences.watchedScanDirectories.isEmpty {
                 await scanDirectories(preferences.watchedScanDirectories, rememberDirectories: false)
             } else { await refreshAllSummaries() }
             if activeRepositoryPath != nil {
@@ -364,7 +395,9 @@ public final class AppState {
         let runner = GitCommandRunner(gitExecutablePath: path)
         let version = try await runner.runChecked(arguments: ["--version"], in: "/")
         guard version.hasPrefix("git version "), busyOperations.isEmpty else { throw GitError.gitNotFound }
+        preferences.customGitPath = value
         UserDefaults.standard.set(value, forKey: "gitBinary")
+        persistState()
         gitService = GitService(runner: runner)
         scanner = RepositoryScanner(gitService: gitService)
         await refreshAllSummaries()
@@ -474,6 +507,9 @@ public final class AppState {
         searchDebounceTask?.cancel()
         reads.values.forEach { $0.cancel() }
         reads.removeAll()
+        loadedTabs.removeAll()
+        branchesLoaded = false
+        contextLines = 3
         isLoadingDiff = false
         isLoadingCommits = false
         workingStatus = nil
@@ -528,19 +564,19 @@ public final class AppState {
     }
 
     func editGroup(_ repo: RepositoryItem) {
-        let alert = NSAlert()
-        alert.messageText = "设置仓库分组"
-        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
-        field.stringValue = repo.group ?? ""
-        field.placeholderString = "留空移出分组"
-        alert.accessoryView = field
-        alert.window.initialFirstResponder = field
-        alert.addButton(withTitle: "保存")
-        alert.addButton(withTitle: "取消")
-        guard alert.runModal() == .alertFirstButtonReturn, let i = repositories.firstIndex(of: repo) else { return }
-        let name = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        repositories[i].group = name.isEmpty ? nil : name
-        persistState()
+        activeInputSheet = InputDialogState(
+            title: "设置仓库分组",
+            message: "为 “\(repo.name)” 指定工作区分组名，留空则移出分组。",
+            primaryLabel: "分组名称",
+            primaryPlaceholder: "例如：公司项目 / 开源工具（留空移出分组）",
+            primaryInitial: repo.group ?? "",
+            allowEmptyPrimary: true,
+            confirmTitle: "保存分组"
+        ) { [weak self] name, _ in
+            guard let self, let i = self.repositories.firstIndex(where: { $0.id == repo.id }) else { return }
+            self.repositories[i].group = name.isEmpty ? nil : name
+            self.persistState()
+        }
     }
 
     func relocate(_ repo: RepositoryItem) {
@@ -621,7 +657,7 @@ public final class AppState {
             persistState()
         }
 
-        let excluded = Set((UserDefaults.standard.string(forKey: "scanExclude") ?? "").split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) })
+        let excluded = Set(preferences.scanExcludeNames.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty })
         let depth = preferences.scanMaxDepth
         let scannerRef = self.scanner
         let discovered = await Task.detached(priority: .userInitiated) {
@@ -705,27 +741,51 @@ public final class AppState {
             await refreshActiveRepository()
         }
 
-        let alert = NSAlert()
-        alert.messageText = "已更新 \(report.updated.count) · 已最新 \(report.current.count) · 跳过 \(report.skipped.count) · 失败 \(report.failed.count)"
-        let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 460, height: 220))
-        scroll.hasVerticalScroller = true
-        let text = NSTextView(frame: scroll.bounds)
-        text.isEditable = false
-        text.isVerticallyResizable = true
-        var lines = report.updated.map { "已更新  " + $0 }
-        lines += report.current.map { "已最新  " + $0 }
-        lines += report.skipped.map { "跳过  \($0.path)  \($0.error)" }
-        lines += report.failed.map { "失败  \($0.path)  \($0.error)" }
-        text.string = lines.joined(separator: "\n")
-        scroll.documentView = text
-        alert.accessoryView = scroll
-        alert.runModal()
+        var lines: [String] = []
+        lines += report.updated.map { "已更新  \(URL(fileURLWithPath: $0).lastPathComponent)  (\($0.abbreviatingHomeDirectory))" }
+        lines += report.current.map { "已最新  \(URL(fileURLWithPath: $0).lastPathComponent)  (\($0.abbreviatingHomeDirectory))" }
+        lines += report.skipped.map { "跳过    \(URL(fileURLWithPath: $0.path).lastPathComponent)  —  \($0.error)" }
+        lines += report.failed.map { "失败    \(URL(fileURLWithPath: $0.path).lastPathComponent)  —  \($0.error)" }
+        activeTextViewerSheet = TextViewerSheetState(
+            title: "批量拉取结果报告",
+            subtitle: "共处理 \(report.total) 个仓库（仅对干净且跟踪上游的分支执行 Fast-Forward 拉取）",
+            badges: [
+                .init(text: "已更新 \(report.updated.count)", color: .green),
+                .init(text: "已最新 \(report.current.count)", color: GitLiteTheme.neutral),
+                .init(text: "跳过 \(report.skipped.count)", color: .orange),
+                .init(text: "失败 \(report.failed.count)", color: report.failed.isEmpty ? GitLiteTheme.neutral : .red)
+            ],
+            content: lines.joined(separator: "\n")
+        )
     }
 
     // MARK: - Active Repository Refresh
 
     public func refreshActiveRepository() async {
+        loadedTabs.removeAll()
+        branchesLoaded = false
         await latest("refreshActiveRepository") { await self.readRefreshActiveRepository() }
+    }
+
+    public func loadTabIfNeeded(_ tab: RepoTab) async {
+        guard activeRepositoryPath != nil else { return }
+        if loadedTabs.contains(tab) { return }
+        switch tab {
+        case .changes:
+            await refreshActiveRepository()
+        case .history:
+            await loadCommits()
+            if activeRepositoryPath != nil { loadedTabs.insert(.history) }
+        case .branches:
+            await loadBranchesTagsAndRemotes()
+            if activeRepositoryPath != nil {
+                loadedTabs.insert(.branches)
+                branchesLoaded = true
+            }
+        case .stashes:
+            await loadStashes()
+            if activeRepositoryPath != nil { loadedTabs.insert(.stashes) }
+        }
     }
 
     static func retainedFile(_ current: FileChange?, in files: [FileChange]) -> FileChange? {
@@ -738,18 +798,30 @@ public final class AppState {
 
         if activeTab == .branches {
             await loadBranchesTagsAndRemotes()
-        } else if let list = try? await gitService.fetchBranches(at: repoPath), !Task.isCancelled {
+            if !Task.isCancelled {
+                loadedTabs.insert(.branches)
+                branchesLoaded = true
+            }
+        } else if !branchesLoaded, let list = try? await gitService.fetchBranches(at: repoPath), !Task.isCancelled {
             branches = list
+            branchesLoaded = true
         }
         guard !Task.isCancelled else { return }
-        if activeTab == .history { await loadCommits() }
-        if activeTab == .stashes { await loadStashes() }
+        if activeTab == .history {
+            await loadCommits()
+            if !Task.isCancelled { loadedTabs.insert(.history) }
+        }
+        if activeTab == .stashes {
+            await loadStashes()
+            if !Task.isCancelled { loadedTabs.insert(.stashes) }
+        }
         guard !Task.isCancelled else { return }
         do {
             let status = try await gitService.fetchStatus(at: repoPath)
             guard !Task.isCancelled, activeRepositoryPath == repoPath else { return }
             self.workingStatus = status
             self.summaries[repoPath] = status.summary
+            loadedTabs.insert(.changes)
 
             guard activeTab == .changes else { return }
             // Keep selectedFile valid or pick first available change
@@ -776,6 +848,7 @@ public final class AppState {
 
     private func readLoadDiff(for file: FileChange) async {
         guard let repoPath = activeRepositoryPath else { return }
+        if selectedFile?.path != file.path { contextLines = 3 }
         if selectedFile?.id != file.id { selectedFileDiff = nil }
         selectedFile = file
         isLoadingDiff = selectedFileDiff == nil
@@ -1019,7 +1092,7 @@ public final class AppState {
 
     public func pullRepo(at path: String? = nil, rebase explicit: Bool? = nil) async {
         guard let repoPath = path ?? activeRepositoryPath else { return }
-        let strategy = UserDefaults.standard.string(forKey: "pullStrategy") ?? "merge"
+        let strategy = preferences.pullStrategy
         let rebase = explicit ?? (strategy == "rebase")
         let ff = explicit == nil && strategy == "ff"
         await runGitAction(repoPath, rebase ? "正在变基拉取 (Pull --rebase)..." : "正在拉取远程更新 (Pull)...") {
@@ -1175,6 +1248,7 @@ public final class AppState {
 
     private func readSelectCommitFile(_ file: CommitFileChange) async {
         guard let repoPath = activeRepositoryPath, let commit = selectedCommit else { return }
+        if selectedCommitFile?.path != file.path { contextLines = 3 }
         if selectedCommitFile?.id != file.id { selectedCommitFileDiff = nil }
         selectedCommitFile = file
         do {
@@ -1344,12 +1418,26 @@ public final class AppState {
     }
 
     func branchFromStash(_ entry: StashEntry) async {
-        guard let path = activeRepositoryPath, let name = prompt("新分支名称"), !name.hasPrefix("-"),
-              confirm("创建并切换到 \(name)？", "将应用 \(entry.id)，成功后移除此储藏。") else { return }
-        await runGitAction(path, "正在恢复储藏…") {
-            try await self.gitService.validateStash(at: path, entry: entry)
-            try await self.gitService.runner.runChecked(arguments: ["stash", "branch", name, entry.id], in: path)
-            await self.refreshActiveRepository()
+        guard let path = activeRepositoryPath else { return }
+        activeInputSheet = InputDialogState(
+            title: "从储藏创建分支",
+            message: "将基于 \(entry.id) 创建并切换到新分支，应用成功后自动移除此储藏。",
+            primaryLabel: "新分支名称",
+            primaryPlaceholder: "例如：feature/from-stash",
+            confirmTitle: "创建并切换"
+        ) { [weak self] name, _ in
+            guard let self, !name.hasPrefix("-") else {
+                self?.showToast(.error, "分支名不能以 - 开头")
+                return
+            }
+            Task {
+                await self.runGitAction(path, "正在从储藏创建分支…") {
+                    try await self.gitService.validateStash(at: path, entry: entry)
+                    try await self.gitService.runner.runChecked(arguments: ["stash", "branch", name, entry.id], in: path)
+                    await self.refreshActiveRepository()
+                    self.showToast(.success, "已创建并切换到分支 \(name)")
+                }
+            }
         }
     }
 

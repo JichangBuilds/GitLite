@@ -172,4 +172,119 @@ struct WorkspaceTests {
         state.selection = .repository("/A")
         #expect(state.commitSummaryText == "A" && state.commitBodyText == "body" && state.commitAmend)
     }
+
+    @Test func fileTreeMergesSameDirectoryAcrossHyphenSibling() {
+        let files = [
+            FileChange(path: "Sources/App.swift", status: .modified, isStaged: false),
+            FileChange(path: "Sources-Tests/Test.swift", status: .modified, isStaged: false),
+            FileChange(path: "Sources/Sub/View.swift", status: .added, isStaged: false)
+        ]
+        let expandedRows = FileTreeBuilder.build(files: files, isStaged: false, folded: [])
+        let folderPaths: [String] = expandedRows.compactMap { row in
+            if case .folder(let path, _, _, _) = row.kind { return path }
+            return nil
+        }
+        #expect(folderPaths == ["Sources", "Sources/Sub", "Sources-Tests"])
+        #expect(FileTreeBuilder.visibleFiles(from: expandedRows).map(\.path) == [
+            "Sources/Sub/View.swift", "Sources/App.swift", "Sources-Tests/Test.swift"
+        ])
+
+        let foldedRows = FileTreeBuilder.build(files: files, isStaged: false, folded: ["false:Sources"])
+        #expect(FileTreeBuilder.visibleFiles(from: foldedRows).map(\.path) == ["Sources-Tests/Test.swift"])
+    }
+
+    @Test func codeTextHighlightsAllMatchesPreservesWhitespaceBgAndSyntax() {
+        let line = DiffLine(id: 1, kind: .addition, oldLineNumber: nil, newLineNumber: 1, content: "let foo = foo + 1", rawLine: "+let foo = foo + 1")
+        let styledAll = CodeText(line: line, other: nil, search: "foo", fileExtension: "swift", showWhitespace: true).styled
+        let yellowRuns = styledAll.runs.filter { $0.backgroundColor != nil }
+        #expect(yellowRuns.count >= 2)
+        #expect(String(styledAll.characters).contains("·"))
+
+        // Verify whitespace visualization keeps search background highlight intact
+        let spaceLine = DiffLine(id: 2, kind: .addition, oldLineNumber: nil, newLineNumber: 2, content: "a b c", rawLine: "+a b c")
+        let withSpaceHighlight = CodeText(line: spaceLine, other: nil, search: "a b", fileExtension: "swift", showWhitespace: true).styled
+        let dotRange = withSpaceHighlight.range(of: "·")
+        #expect(dotRange != nil)
+        #expect(withSpaceHighlight[dotRange!].backgroundColor != nil)
+
+        // Verify Swift `#expect` is not miscolored as a shell comment, while Python `#` is
+        let swiftDirective = DiffLine(id: 3, kind: .context, oldLineNumber: 1, newLineNumber: 1, content: "#expect(true)", rawLine: " #expect(true)")
+        let swiftStyled = CodeText(line: swiftDirective, other: nil, search: "", fileExtension: "swift").styled
+        #expect(swiftStyled.runs.count > 1)
+
+        let pyComment = DiffLine(id: 4, kind: .context, oldLineNumber: 1, newLineNumber: 1, content: "# python comment", rawLine: " # python comment")
+        let pyStyled = CodeText(line: pyComment, other: nil, search: "", fileExtension: "py").styled
+        #expect(pyStyled.runs.count == 1)
+    }
+
+    @Test func preferencesPersistAndDecodeLegacyConfig() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("legacy-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: url) }
+
+        // Simulate a v1.0.0 config.json lacking all v1.3 preference fields
+        let legacyJSON = """
+        {
+          "repositories": [],
+          "preferences": {
+            "diffViewMode": "unified",
+            "autoFetchInterval": 300,
+            "showMenuBarBadge": false,
+            "scanMaxDepth": 4,
+            "watchedScanDirectories": []
+          }
+        }
+        """
+        try Data(legacyJSON.utf8).write(to: url)
+        let store = RepositoryStore(configURL: url)
+        let loaded = store.load()
+        #expect(loaded.preferences.diffViewMode == .unified)
+        #expect(loaded.preferences.scanMaxDepth == 4)
+        #expect(loaded.preferences.diffFontSize == 12)
+        #expect(loaded.preferences.wrapDiffLines == true)
+        #expect(loaded.preferences.pullStrategy == "merge")
+
+        var updated = loaded
+        updated.preferences.diffFontSize = 14
+        updated.preferences.wrapDiffLines = false
+        updated.preferences.showWhitespace = true
+        updated.preferences.pullStrategy = "rebase"
+        updated.preferences.treeViewMode = true
+        try store.save(updated)
+
+        let reloaded = store.load()
+        #expect(reloaded.preferences.diffFontSize == 14)
+        #expect(reloaded.preferences.wrapDiffLines == false)
+        #expect(reloaded.preferences.showWhitespace == true)
+        #expect(reloaded.preferences.pullStrategy == "rebase")
+        #expect(reloaded.preferences.treeViewMode == true)
+    }
+
+    @Test func contextLinesResetWhenSwitchingFiles() async throws {
+        let state = workspace()
+        let runner = state.gitService.runner
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try await runner.runChecked(arguments: ["init", "-b", "main"], in: dir.path)
+        try "a1\n".write(to: dir.appendingPathComponent("a.swift"), atomically: true, encoding: .utf8)
+        try "b1\n".write(to: dir.appendingPathComponent("b.swift"), atomically: true, encoding: .utf8)
+        try await state.gitService.stageAll(at: dir.path)
+        try await runner.runChecked(arguments: ["-c", "user.name=T", "-c", "user.email=t@t.local", "commit", "-m", "init"], in: dir.path)
+        try "a2\n".write(to: dir.appendingPathComponent("a.swift"), atomically: true, encoding: .utf8)
+        try "b2\n".write(to: dir.appendingPathComponent("b.swift"), atomically: true, encoding: .utf8)
+
+        state.selection = .repository(dir.path)
+        await state.refreshActiveRepository()
+        let files = try #require(state.workingStatus?.unstaged)
+        let fileA = try #require(files.first { $0.path == "a.swift" })
+        let fileB = try #require(files.first { $0.path == "b.swift" })
+
+        await state.loadDiff(for: fileA)
+        state.contextLines = 23
+        await state.reloadPreview()
+        #expect(state.contextLines == 23)
+
+        await state.loadDiff(for: fileB)
+        #expect(state.contextLines == 3)
+    }
 }

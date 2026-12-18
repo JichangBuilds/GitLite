@@ -4,50 +4,32 @@ import SwiftUI
 struct CommitHistoryView: View {
     @Bindable var appState: AppState
 
-    @AppStorage("graphAvatar") private var avatar = true
-    @AppStorage("graphHash") private var hashVisible = true
     @ViewState private var expandedHash: String?
     private let rowHeight: CGFloat = 32
+
     private var maxGraphLanes: Int {
         max(1, min(10, appState.graphRows.map(\.laneCount).max() ?? 1))
     }
 
+    private var headLaneIndex: Int {
+        appState.graphRows.first(where: { $0.commit.isHead })?.lane ?? appState.graphRows.first?.lane ?? 0
+    }
+
+    private var avatarVisible: Bool { appState.preferences.showCommitAvatar }
+    private var hashVisible: Bool { appState.preferences.showCommitHash }
+
     var body: some View {
         VStack(spacing: 0) {
             historyToolbar
-            HStack(spacing: 8) {
-                if appState.commitSearchQuery.isEmpty {
-                    Text("分支图").frame(width: CGFloat(maxGraphLanes) * 16 + 18)
-                }
-                Text("提交信息").frame(maxWidth: .infinity, alignment: .leading)
-                Button("作者") { avatar.toggle() }.frame(width: 112, alignment: .trailing).help("切换头像")
-                Text("时间").frame(width: 90, alignment: .trailing)
-                Button(hashVisible ? "Hash" : "+") { hashVisible.toggle() }
-                    .frame(width: hashVisible ? 60 : 12, alignment: .trailing)
-            }.font(.caption).buttonStyle(.plain).foregroundStyle(.secondary)
-                .padding(.horizontal, 10).padding(.vertical, 5)
-            if let count = appState.activeSummary?.totalDirtyCount, count > 0, appState.commitSearchQuery.isEmpty {
-                Button {
-                    appState.activeTab = .changes
-                } label: {
-                    HStack {
-                        Canvas { context, size in
-                            var path = Path()
-                            path.move(to: CGPoint(x: 11, y: 19))
-                            path.addLine(to: CGPoint(x: 11, y: size.height))
-                            context.stroke(path, with: .color(.secondary), style: StrokeStyle(lineWidth: 1.5, dash: [3, 2]))
-                            context.stroke(Path(ellipseIn: CGRect(x: 6, y: 9, width: 10, height: 10)), with: .color(.orange), lineWidth: 2)
-                        }.frame(width: CGFloat(maxGraphLanes) * 16 + 18, height: 28)
-                        Text("未提交的更改 · \(count) 个文件").font(.callout)
-                        Spacer()
-                    }.padding(.horizontal, 10).contentShape(Rectangle())
-                }.buttonStyle(.plain)
-            }
             Divider()
 
             VSplitView {
-                commitGraphList
-                    .frame(minHeight: 200, idealHeight: 330)
+                VStack(spacing: 0) {
+                    columnHeaderBar
+                    Divider()
+                    commitGraphList
+                }
+                .frame(minHeight: 200, idealHeight: 330)
 
                 commitDetailInspector
                     .frame(minHeight: 220, idealHeight: 300)
@@ -55,13 +37,60 @@ struct CommitHistoryView: View {
         }
     }
 
+    private var columnHeaderBar: some View {
+        HStack(spacing: 8) {
+            if appState.commitSearchQuery.isEmpty {
+                Text("分支图")
+                    .frame(width: CGFloat(maxGraphLanes) * 16 + 18, alignment: .leading)
+            }
+            Text("提交信息")
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Button {
+                appState.preferences.showCommitAvatar.toggle()
+                appState.persistState()
+            } label: {
+                HStack(spacing: 3) {
+                    Image(systemName: avatarVisible ? "person.crop.circle.fill" : "person.crop.circle")
+                        .font(.system(size: 10))
+                    Text("作者")
+                }
+            }
+            .buttonStyle(.plain)
+            .frame(width: 116, alignment: .trailing)
+            .help("点击切换显示作者头像")
+
+            Text("时间")
+                .frame(width: 90, alignment: .trailing)
+
+            Button {
+                appState.preferences.showCommitHash.toggle()
+                appState.persistState()
+            } label: {
+                Text(hashVisible ? "Hash" : "#")
+            }
+            .buttonStyle(.plain)
+            .frame(width: hashVisible ? 60 : 18, alignment: .trailing)
+            .help(hashVisible ? "点击隐藏 Hash 列" : "点击显示 Hash 列")
+        }
+        .font(.system(size: 11, weight: .semibold))
+        .foregroundStyle(.secondary)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .background(Color(nsColor: .controlBackgroundColor))
+    }
+
     private var historyToolbar: some View {
         HStack(spacing: 10) {
             Picker("检索", selection: $appState.searchMode) {
                 ForEach(HistorySearch.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-            }.labelsHidden().frame(width: 84)
-                .help("综合检索最近 600 条，说明、作者和代码检索全部历史")
-                .onChange(of: appState.searchMode) { appState.updateCommitSearchQuery(appState.commitSearchQuery) }
+            }
+            .labelsHidden()
+            .frame(width: 84)
+            .help("综合检索最近 600 条；说明、作者和代码检索全部历史")
+            .onChange(of: appState.searchMode) {
+                appState.updateCommitSearchQuery(appState.commitSearchQuery)
+            }
+
             HStack(spacing: 6) {
                 Image(systemName: "magnifyingglass")
                     .foregroundStyle(.secondary)
@@ -119,6 +148,7 @@ struct CommitHistoryView: View {
 
             Text("共 \(appState.commits.count) 条提交")
                 .font(.system(size: 11.5))
+                .monospacedDigit()
                 .foregroundStyle(.secondary)
 
             Button {
@@ -146,11 +176,27 @@ struct CommitHistoryView: View {
                 )
             } else {
                 let graphColumnWidth = CGFloat(maxGraphLanes) * 16 + 18
-                KeyboardList(items: appState.commits, selected: appState.selectedCommit, select: { item in Task { await appState.selectCommit(item) } }) {
+                KeyboardList(
+                    items: appState.commits,
+                    selected: appState.selectedCommit,
+                    select: { item in Task { await appState.selectCommit(item) } }
+                ) {
                     LazyVStack(spacing: 0) {
+                        // Virtual uncommitted working-tree node scrolls naturally at top of the timeline
+                        if let count = appState.activeSummary?.totalDirtyCount,
+                           count > 0,
+                           appState.commitSearchQuery.isEmpty {
+                            uncommittedVirtualRow(count: count, graphWidth: graphColumnWidth)
+                            Divider().opacity(0.45)
+                        }
+
                         ForEach(appState.graphRows) { row in
                             CommitGraphRowView(
-                                state: appState, row: row, query: appState.commitSearchQuery,
+                                state: appState,
+                                row: row,
+                                query: appState.commitSearchQuery,
+                                showAvatar: avatarVisible,
+                                showHash: hashVisible,
                                 rowHeight: rowHeight,
                                 graphWidth: graphColumnWidth,
                                 isSelected: appState.selectedCommit?.hash == row.commit.hash,
@@ -176,6 +222,7 @@ struct CommitHistoryView: View {
                                     Task { await appState.revertCommit(row.commit) }
                                 }
                             )
+                            .id(row.commit.hash)
                         }
 
                         if appState.commits.count >= appState.commitLimit {
@@ -191,6 +238,53 @@ struct CommitHistoryView: View {
                 .background(Color(nsColor: .textBackgroundColor))
             }
         }
+    }
+
+    private func uncommittedVirtualRow(count: Int, graphWidth: CGFloat) -> some View {
+        let targetLaneX = 11 + CGFloat(headLaneIndex) * 16
+        return Button {
+            appState.activeTab = .changes
+        } label: {
+            HStack(spacing: 8) {
+                Canvas { context, size in
+                    let midY = size.height / 2
+                    var stem = Path()
+                    stem.move(to: CGPoint(x: targetLaneX, y: midY + 5))
+                    stem.addLine(to: CGPoint(x: targetLaneX, y: size.height))
+                    context.stroke(
+                        stem,
+                        with: .color(.orange.opacity(0.65)),
+                        style: StrokeStyle(lineWidth: 1.75, lineCap: .round, dash: [3, 2.5])
+                    )
+                    let dotRect = CGRect(x: targetLaneX - 4.5, y: midY - 4.5, width: 9, height: 9)
+                    context.fill(Path(ellipseIn: dotRect), with: .color(Color(nsColor: .textBackgroundColor)))
+                    context.stroke(Path(ellipseIn: dotRect), with: .color(.orange), lineWidth: 2)
+                }
+                .frame(width: graphWidth, height: rowHeight)
+
+                HStack(spacing: 6) {
+                    CompactBadge(text: "工作区", color: .orange)
+                    Text("未提交的更改 · \(count) 个文件")
+                        .font(.system(size: 12.5, weight: .medium))
+                        .foregroundStyle(.primary)
+                }
+
+                Spacer()
+
+                Text("前往暂存 →")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, 10)
+            .frame(height: rowHeight)
+            .background(Color.orange.opacity(0.04))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func isLongBody(_ body: String) -> Bool {
+        body.count > 120 || body.filter({ $0 == "\n" }).count >= 2
     }
 
     @ViewBuilder
@@ -222,16 +316,31 @@ struct CommitHistoryView: View {
 
                     if !commit.body.isEmpty {
                         let expanded = expandedHash == commit.hash
-                        HStack(alignment: .top) {
+                        let collapsible = isLongBody(commit.body)
+                        HStack(alignment: .top, spacing: 8) {
                             if expanded {
-                                ScrollView { Text(commit.body).frame(maxWidth: .infinity, alignment: .leading) }
-                                    .frame(maxHeight: 160)
+                                ScrollView {
+                                    Text(commit.body)
+                                        .foregroundStyle(.secondary)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                }
+                                .frame(maxHeight: 160)
                             } else {
-                                Text(commit.body).lineLimit(3)
+                                Text(commit.body)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(3)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
                             }
-                            Button(expanded ? "收起" : "展开全部") { expandedHash = expanded ? nil : commit.hash }
+                            if collapsible {
+                                Button(expanded ? "收起" : "展开全部") {
+                                    expandedHash = expanded ? nil : commit.hash
+                                }
                                 .buttonStyle(.link)
-                        }.font(.system(size: 12)).textSelection(.enabled)
+                                .controlSize(.small)
+                            }
+                        }
+                        .font(.system(size: 12))
+                        .textSelection(.enabled)
                     }
 
                     HStack(spacing: 14) {
@@ -294,6 +403,7 @@ struct CommitHistoryView: View {
                                                 if d > 0 { Text("-\(d)").foregroundStyle(.red) }
                                             }
                                             .font(.system(size: 10, design: .monospaced))
+                                            .monospacedDigit()
                                         }
                                     }
                                     .padding(.horizontal, 8)
@@ -307,6 +417,14 @@ struct CommitHistoryView: View {
                                     .onTapGesture {
                                         Task { await appState.selectCommitFile(file) }
                                     }
+                                    .contextMenu {
+                                        Button("查看此文件提交历史") {
+                                            Task { await appState.inspectHistory(file: file.path) }
+                                        }
+                                        Button("复制相对路径") {
+                                            ExternalToolsService.copyToPasteboard(file.path)
+                                        }
+                                    }
                                 }
                             }
                             .padding(.vertical, 4)
@@ -315,7 +433,8 @@ struct CommitHistoryView: View {
                     }
                     .frame(minWidth: 210, idealWidth: 250, maxWidth: 360)
 
-                    DiffViewerView(appState: appState,
+                    DiffViewerView(
+                        appState: appState,
                         fileDiff: appState.selectedCommitFileDiff,
                         fileChange: nil,
                         repoPath: appState.activeRepositoryPath,
@@ -343,22 +462,10 @@ struct CommitHistoryView: View {
 
 private struct CommitGraphRowView: View {
     let state: AppState
-    @AppStorage("graphAvatar") private var avatar = true
-    @AppStorage("graphHash") private var hashVisible = true
-    private var refs: [CommitRef] {
-        let priorities: [CommitRef.Kind: Int] = [.head: 0, .localBranch: 1, .tag: 2, .remoteBranch: 3]
-        return row.commit.refs.sorted { priorities[$0.kind, default: 4] < priorities[$1.kind, default: 4] }
-    }
-
     let row: CommitGraphRow
     let query: String
-    private func highlighted(_ value: String) -> Text {
-        var text = AttributedString(value)
-        if !query.isEmpty, let range = text.range(of: query, options: .caseInsensitive) {
-            text[range].backgroundColor = .yellow.opacity(0.36)
-        }
-        return Text(text)
-    }
+    let showAvatar: Bool
+    let showHash: Bool
     let rowHeight: CGFloat
     let graphWidth: CGFloat
     let isSelected: Bool
@@ -371,21 +478,46 @@ private struct CommitGraphRowView: View {
 
     @ViewState private var isHovering = false
 
+    private var refs: [CommitRef] {
+        let priorities: [CommitRef.Kind: Int] = [.head: 0, .localBranch: 1, .tag: 2, .remoteBranch: 3]
+        return row.commit.refs.sorted { priorities[$0.kind, default: 4] < priorities[$1.kind, default: 4] }
+    }
+
+    private func highlighted(_ value: String) -> Text {
+        var text = AttributedString(value)
+        if !query.isEmpty {
+            var searchStart = text.startIndex
+            while searchStart < text.endIndex,
+                  let range = text[searchStart...].range(of: query, options: .caseInsensitive) {
+                text[range].backgroundColor = .yellow.opacity(0.36)
+                if range.upperBound <= searchStart { break }
+                searchStart = range.upperBound
+            }
+        }
+        return Text(text)
+    }
+
     var body: some View {
         HStack(spacing: 8) {
             if query.isEmpty && row.laneCount > 0 {
-                CommitGraphCellCanvas(row: row, laneSpacing: 16)
+                CommitGraphCellCanvas(row: row, laneSpacing: 16, isSelected: isSelected)
                     .frame(width: graphWidth, height: rowHeight)
             }
 
             // Ref pills + Commit Subject
             HStack(spacing: 5) {
                 ForEach(refs.prefix(2)) { ref in
-                    RefBadgePill(ref: ref).fixedSize().frame(maxWidth: 106, alignment: .leading).clipped().fixedSize(horizontal: true, vertical: false).help(ref.name)
+                    RefBadgePill(ref: ref)
+                        .help(ref.name)
                 }
                 if refs.count > 2 {
-                    Text("+\(refs.count - 2)").font(.caption).padding(3)
-                        .background(.quaternary, in: Capsule()).help(refs.map(\.name).joined(separator: "\n"))
+                    Text("+\(refs.count - 2)")
+                        .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 2)
+                        .background(Color.primary.opacity(0.08), in: Capsule())
+                        .help(refs.map(\.name).joined(separator: "\n"))
                 }
                 highlighted(row.commit.subject)
                     .font(.system(size: 12.5, weight: (row.commit.isHead || isSelected) ? .semibold : .regular))
@@ -395,18 +527,22 @@ private struct CommitGraphRowView: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
 
-            HStack(spacing: 4) {
-                if avatar {
+            HStack(spacing: 5) {
+                if showAvatar {
                     let seed = row.commit.authorEmail.utf8.reduce(0) { ($0 * 31 + Int($1)) % 997 }
-                    Text(String(row.commit.authorName.prefix(1)).uppercased()).font(.caption2)
+                    let avatarTint = GitLiteTheme.graphColor(for: seed)
+                    Text(String(row.commit.authorName.prefix(1)).uppercased())
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundStyle(avatarTint)
                         .frame(width: 18, height: 18)
-                        .background(GitLiteTheme.graphColor(for: seed).opacity(0.22), in: Circle())
+                        .background(avatarTint.opacity(0.18), in: Circle())
                 }
                 highlighted(row.commit.authorName)
-                .font(.system(size: 11.5))
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-            }.frame(width: 112, alignment: .trailing)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            .frame(width: 116, alignment: .trailing)
 
             GitTime(row.commit.relativeDate)
                 .font(.system(size: 11))
@@ -414,16 +550,18 @@ private struct CommitGraphRowView: View {
                 .lineLimit(1)
                 .frame(width: 90, alignment: .trailing)
 
-            if hashVisible {
-            Button(action: onCopyHash) {
-                highlighted(row.commit.shortHash)
-                    .font(.system(size: 11, design: .monospaced))
-                    .foregroundStyle(.secondary)
+            if showHash {
+                Button(action: onCopyHash) {
+                    highlighted(row.commit.shortHash)
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+                .frame(width: 60, alignment: .trailing)
+                .help("点击复制提交 Hash")
+            } else {
+                Color.clear.frame(width: 18)
             }
-            .buttonStyle(.plain)
-            .frame(width: 60, alignment: .trailing)
-            .help("点击复制提交 Hash")
-            } else { Color.clear.frame(width: 12) }
         }
         .padding(.horizontal, 10)
         .frame(height: rowHeight)
@@ -433,7 +571,11 @@ private struct CommitGraphRowView: View {
                 : (isHovering ? Color.primary.opacity(0.04) : Color.clear)
         )
         .contentShape(Rectangle())
-        .overlay(alignment: .leading) { if isSelected { Color.accentColor.frame(width: 2.5) } }
+        .overlay(alignment: .leading) {
+            if isSelected {
+                Color.accentColor.frame(width: 2.5)
+            }
+        }
         .onTapGesture(perform: onSelect)
         .onHover { isHovering = $0 }
         .contextMenu {
@@ -456,6 +598,7 @@ private struct CommitGraphRowView: View {
 private struct CommitGraphCellCanvas: View {
     let row: CommitGraphRow
     let laneSpacing: CGFloat
+    let isSelected: Bool
 
     private func laneX(_ lane: Int) -> CGFloat {
         11 + CGFloat(lane) * laneSpacing
@@ -514,7 +657,7 @@ private struct CommitGraphCellCanvas: View {
             // 4. Commit node dot
             let nodeX = laneX(row.lane)
             let nodeColor = GitLiteTheme.graphColor(for: row.colorIndex)
-            let radius: CGFloat = row.commit.isHead ? 5.2 : (row.commit.isMergeCommit ? 4.6 : 4.0)
+            let radius: CGFloat = row.commit.isHead ? 5.0 : (row.commit.isMergeCommit ? 4.6 : 4.0)
 
             if row.commit.isHead {
                 let haloRect = CGRect(x: nodeX - 8, y: midY - 8, width: 16, height: 16)
@@ -522,7 +665,13 @@ private struct CommitGraphCellCanvas: View {
             }
 
             let dotRect = CGRect(x: nodeX - radius, y: midY - radius, width: radius * 2, height: radius * 2)
-            context.stroke(Path(ellipseIn: dotRect), with: .color(Color(nsColor: .textBackgroundColor)), lineWidth: 3)
+            if !isSelected {
+                // Subtle background cutout ring only on standard rows so selected rows never show an awkward white ring
+                context.stroke(Path(ellipseIn: dotRect), with: .color(Color(nsColor: .textBackgroundColor)), lineWidth: 2.5)
+            } else {
+                let selectedRing = CGRect(x: nodeX - radius - 1.5, y: midY - radius - 1.5, width: (radius + 1.5) * 2, height: (radius + 1.5) * 2)
+                context.fill(Path(ellipseIn: selectedRing), with: .color(nodeColor.opacity(0.22)))
+            }
             context.fill(Path(ellipseIn: dotRect), with: .color(nodeColor))
 
             if row.commit.isMergeCommit {
