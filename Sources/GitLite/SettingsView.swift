@@ -14,10 +14,10 @@ struct SettingsView: View {
     @AppStorage("diffSize") private var size = 12
     @AppStorage("autoScan") private var autoScan = false
     @AppStorage("scanExclude") private var exclude = ""
-    @State private var login = SMAppService.mainApp.status == .enabled
-    @State private var git = UserDefaults.standard.string(forKey: "gitBinary") ?? ""
-    @State private var version = ""
-    @State private var failure = ""
+    @ViewState private var login = SMAppService.mainApp.status == .enabled
+    @ViewState private var git = UserDefaults.standard.string(forKey: "gitBinary") ?? ""
+    @ViewState private var version = ""
+    @ViewState private var failure = ""
 
     private var general: some View {
         Form {

@@ -1,6 +1,10 @@
 import GitLiteCore
 import SwiftUI
 
+// SDK 27 also defines a State macro whose plugin is absent from standalone
+// Command Line Tools. Resolve the native property wrapper unambiguously.
+typealias ViewState<Value> = SwiftUI.State<Value>
+
 enum GitLiteTheme {
     static let selection = Color.accentColor.opacity(0.14)
     static let neutral = Color.secondary

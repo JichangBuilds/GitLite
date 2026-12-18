@@ -4,9 +4,9 @@ import SwiftUI
 struct DiffViewerView: View {
     @Bindable var appState: AppState
     @AppStorage("wrapLines") private var wrap = true
-    @State private var expanded = false
-    @State private var search = ""
-    @State private var index = 0
+    @ViewState private var expanded = false
+    @ViewState private var search = ""
+    @ViewState private var index = 0
     @FocusState private var finding: Bool
     let fileDiff: FileDiff?
     let fileChange: FileChange?
@@ -20,7 +20,7 @@ struct DiffViewerView: View {
     var onUnstageHunk: ((DiffHunk) -> Void)? = nil
     var onDiscardHunk: ((DiffHunk) -> Void)? = nil
 
-    @State private var hunkPendingDiscard: DiffHunk?
+    @ViewState private var hunkPendingDiscard: DiffHunk?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -250,8 +250,8 @@ struct DiffHunkCardView: View {
     let onRequestDiscardHunk: () -> Void
     var search = ""
     var apply: ((Set<Int>, GitService.LineAction) -> Void)?
-    @State private var checked = Set<Int>()
-    @State private var hovering = false
+    @ViewState private var checked = Set<Int>()
+    @ViewState private var hovering = false
 
     var body: some View {
         LazyVStack(spacing: 0) {

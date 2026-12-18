@@ -6,7 +6,7 @@ struct CommitHistoryView: View {
 
     @AppStorage("graphAvatar") private var avatar = true
     @AppStorage("graphHash") private var hashVisible = true
-    @State private var expandedHash: String?
+    @ViewState private var expandedHash: String?
     private let rowHeight: CGFloat = 32
     private var maxGraphLanes: Int {
         max(1, min(10, appState.graphRows.map(\.laneCount).max() ?? 1))
@@ -369,7 +369,7 @@ private struct CommitGraphRowView: View {
     let onCherryPick: () -> Void
     let onRevert: () -> Void
 
-    @State private var isHovering = false
+    @ViewState private var isHovering = false
 
     var body: some View {
         HStack(spacing: 8) {

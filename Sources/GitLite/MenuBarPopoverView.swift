@@ -15,10 +15,10 @@ struct MenuBarPopoverView: View {
     @Environment(\.openSettings) private var openSettings
 
     @FocusState private var composing: Bool
-    @State private var preview = ""
+    @ViewState private var preview = ""
     @AppStorage("quickFilter") private var filter: QuickFilter = .all
-    @State private var quickCommitRepoPath: String?
-    @State private var quickCommitMessage: String = ""
+    @ViewState private var quickCommitRepoPath: String?
+    @ViewState private var quickCommitMessage: String = ""
 
     private var filteredRepos: [RepositoryItem] {
         appState.allSortedRepositories.filter { repo in

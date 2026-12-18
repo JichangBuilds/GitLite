@@ -4,12 +4,12 @@ import SwiftUI
 struct WorkingTreeView: View {
     @Bindable var appState: AppState
     @AppStorage("treeMode") private var tree = false
-    @State private var folded: Set<String> = []
-    @State private var selected: Set<String> = []
-    @State private var anchor: String?
-    @State private var filePendingDiscard: FileChange?
-    @State private var showStagedSection = true
-    @State private var showUnstagedSection = true
+    @ViewState private var folded: Set<String> = []
+    @ViewState private var selected: Set<String> = []
+    @ViewState private var anchor: String?
+    @ViewState private var filePendingDiscard: FileChange?
+    @ViewState private var showStagedSection = true
+    @ViewState private var showUnstagedSection = true
 
     private var staged: [FileChange] {
         appState.workingStatus?.staged ?? []
@@ -530,7 +530,7 @@ private struct FileChangeRowView: View {
     let onRevealInFinder: () -> Void
     let onOpenInEditor: () -> Void
 
-    @State private var isHovering = false
+    @ViewState private var isHovering = false
 
     var body: some View {
         HStack(spacing: 7) {

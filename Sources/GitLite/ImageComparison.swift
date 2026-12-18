@@ -7,11 +7,11 @@ struct ImageComparison: View {
     let diff: FileDiff
     let change: FileChange?
     let revision: String?
-    @State private var before: Version?
-    @State private var after: Version?
-    @State private var fraction = 0.5
-    @State private var mode = 0
-    @State private var loading = true
+    @ViewState private var before: Version?
+    @ViewState private var after: Version?
+    @ViewState private var fraction = 0.5
+    @ViewState private var mode = 0
+    @ViewState private var loading = true
 
     static func supports(_ path: String) -> Bool {
         ["png", "jpg", "jpeg", "gif", "webp", "heic", "icns", "svg"].contains((path as NSString).pathExtension.lowercased())

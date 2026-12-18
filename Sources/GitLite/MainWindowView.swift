@@ -4,12 +4,12 @@ import UniformTypeIdentifiers
 
 struct MainWindowView: View {
     @Bindable var appState: AppState
-    @State private var branchQuery = ""
-    @State private var includeRemote = false
-    @State private var cursor = 0
+    @ViewState private var branchQuery = ""
+    @ViewState private var includeRemote = false
+    @ViewState private var cursor = 0
     @FocusState private var searchingBranch: Bool
-    @State private var showBranchPopover = false
-    @State private var isDropTargeted = false
+    @ViewState private var showBranchPopover = false
+    @ViewState private var isDropTargeted = false
 
     var body: some View {
         ZStack(alignment: .bottomTrailing) {

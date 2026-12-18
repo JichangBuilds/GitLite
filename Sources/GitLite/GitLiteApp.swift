@@ -44,7 +44,7 @@ private struct MainWindowRoot: View {
 @main
 struct GitLiteApp: App {
     @NSApplicationDelegateAdaptor(GitLiteAppDelegate.self) private var appDelegate
-    @State private var appState: AppState
+    @ViewState private var appState: AppState
 
     init() {
         let store: RepositoryStore

@@ -3,8 +3,8 @@ import SwiftUI
 
 struct StashManagerView: View {
     @Bindable var appState: AppState
-    @State private var filePath = ""
-    @State private var stashPendingDrop: StashEntry?
+    @ViewState private var filePath = ""
+    @ViewState private var stashPendingDrop: StashEntry?
 
     var body: some View {
         HSplitView {
@@ -215,7 +215,7 @@ struct StashManagerView: View {
 private struct StashFilePreview: View {
     let diff: FileDiff
     let mode: DiffViewMode
-    @State private var expanded: Bool
+    @ViewState private var expanded: Bool
     init(diff: FileDiff, mode: DiffViewMode) {
         self.diff = diff
         self.mode = mode

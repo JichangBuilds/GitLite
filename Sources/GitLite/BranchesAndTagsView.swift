@@ -3,9 +3,9 @@ import SwiftUI
 
 struct BranchesAndTagsView: View {
     @Bindable var appState: AppState
-    @State private var branchPendingDelete: BranchInfo?
-    @State private var tagPendingDelete: TagInfo?
-    @State private var filterText = ""
+    @ViewState private var branchPendingDelete: BranchInfo?
+    @ViewState private var tagPendingDelete: TagInfo?
+    @ViewState private var filterText = ""
 
     private var localBranches: [BranchInfo] {
         let base = appState.branches.filter { !$0.isRemote }

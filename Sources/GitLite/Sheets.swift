@@ -5,8 +5,8 @@ struct NewBranchSheet: View {
     @Bindable var appState: AppState
     @Environment(\.dismiss) private var dismiss
 
-    @State private var branchName = ""
-    @State private var checkoutAfterCreate = true
+    @ViewState private var branchName = ""
+    @ViewState private var checkoutAfterCreate = true
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -63,8 +63,8 @@ struct NewTagSheet: View {
     @Bindable var appState: AppState
     @Environment(\.dismiss) private var dismiss
 
-    @State private var tagName = ""
-    @State private var tagMessage = ""
+    @ViewState private var tagName = ""
+    @ViewState private var tagMessage = ""
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -108,9 +108,9 @@ struct NewStashSheet: View {
     @Bindable var appState: AppState
     @Environment(\.dismiss) private var dismiss
 
-    @State private var message = ""
-    @State private var keepIndex = false
-    @State private var includeUntracked = true
+    @ViewState private var message = ""
+    @ViewState private var keepIndex = false
+    @ViewState private var includeUntracked = true
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {

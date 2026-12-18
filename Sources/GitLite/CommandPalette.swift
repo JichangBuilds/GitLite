@@ -3,8 +3,8 @@ import SwiftUI
 
 struct CommandPalette: View {
     let state: AppState
-    @State private var query = ""
-    @State private var cursor = 0
+    @ViewState private var query = ""
+    @ViewState private var cursor = 0
     @FocusState private var focused: Bool
 
     struct Entry {

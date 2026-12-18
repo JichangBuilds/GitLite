@@ -14,8 +14,8 @@ struct OverviewDashboardView: View {
     }
 
     @Bindable var appState: AppState
-    @State private var selectedFilter: Filter = .all
-    @State private var searchText: String = ""
+    @ViewState private var selectedFilter: Filter = .all
+    @ViewState private var searchText: String = ""
 
     private var filteredRepos: [RepositoryItem] {
         appState.allSortedRepositories.filter { repo in
