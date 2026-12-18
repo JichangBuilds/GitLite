@@ -51,6 +51,7 @@ struct MainWindowView: View {
             .animation(.easeInOut(duration: 0.2), value: appState.toast)
         }
         .frame(minWidth: 960, minHeight: 620)
+        .sheet(isPresented: $appState.showPalette) { CommandPalette(state: appState) }
         .sheet(isPresented: $appState.showNewBranchSheet) {
             NewBranchSheet(appState: appState)
         }
@@ -78,6 +79,18 @@ struct MainWindowView: View {
                 Image(systemName: "magnifyingglass")
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
+                Menu {
+                    ForEach(["名称 A-Z", "有改动优先", "最近提交"], id: \.self) { option in
+                        Button {
+                            appState.preferences.repositoryOrder = option
+                            appState.persistState()
+                        } label: {
+                            if (appState.preferences.repositoryOrder ?? "名称 A-Z") == option {
+                                Label(option, systemImage: "checkmark")
+                            } else { Text(option) }
+                        }
+                    }
+                } label: { Image(systemName: "arrow.up.arrow.down") }.fixedSize()
                 TextField("过滤仓库...", text: $appState.sidebarSearchQuery)
                     .textFieldStyle(.plain)
                     .font(.system(size: 12))
@@ -132,9 +145,17 @@ struct MainWindowView: View {
                             .foregroundStyle(.tertiary)
                             .padding(.vertical, 8)
                     } else {
-                        ForEach(appState.sidebarFilteredRepositories) { repo in
-                            sidebarRepoRow(repo)
-                                .tag(SidebarSelection.repository(repo.path))
+                        let repos = appState.sidebarFilteredRepositories
+                        ForEach(repos.filter { $0.isPinned || $0.group == nil }) { repo in
+                            sidebarRepoRow(repo).tag(SidebarSelection.repository(repo.path))
+                        }
+                        let groups = Dictionary(grouping: repos.filter { !$0.isPinned && $0.group != nil }) { $0.group ?? "" }
+                        ForEach(groups.keys.sorted(), id: \.self) { group in
+                            DisclosureGroup(group) {
+                                ForEach(groups[group] ?? []) { repo in
+                                    sidebarRepoRow(repo).tag(SidebarSelection.repository(repo.path))
+                                }
+                            }
                         }
                     }
                 }
@@ -246,6 +267,10 @@ struct MainWindowView: View {
         }
         .padding(.vertical, 2)
         .contextMenu {
+            Button("设置分组…") { appState.editGroup(repo) }
+            if summary?.errorMessage != nil {
+                Button("重新定位目录…") { appState.relocate(repo) }
+            }
             Button("刷新状态") {
                 Task {
                     appState.summaries[repo.path] = await appState.gitService.fetchSummary(at: repo.path)

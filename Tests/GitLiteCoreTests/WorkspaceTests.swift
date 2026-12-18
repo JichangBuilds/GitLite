@@ -33,6 +33,16 @@ struct WorkspaceTests {
         #expect(count == 1)
     }
 
+    @Test func paletteAndSorting() {
+        #expect(CommandPalette.matches("ftch", "获取 Fetch"))
+        #expect(!CommandPalette.matches("fzz", "获取 Fetch"))
+        let state = workspace()
+        state.repositories = [RepositoryItem(path: "/A"), RepositoryItem(path: "/B"), RepositoryItem(path: "/Z", isPinned: true)]
+        state.summaries["/B"] = RepositorySummary(path: "/B", unstagedCount: 1)
+        state.preferences.repositoryOrder = "有改动优先"
+        #expect(state.allSortedRepositories.map(\.name) == ["Z", "B", "A"])
+    }
+
     private func workspace() -> AppState {
         AppState(store: RepositoryStore(configURL: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)))
     }

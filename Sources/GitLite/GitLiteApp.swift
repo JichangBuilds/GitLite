@@ -64,6 +64,7 @@ struct GitLiteApp: App {
         .defaultSize(width: 1180, height: 760)
         .commands {
             CommandGroup(after: .newItem) {
+                Button("命令面板…") { appState.showPalette = true }.keyboardShortcut("k")
                 Button("添加本地仓库...") {
                     appState.chooseAndAddRepository()
                 }

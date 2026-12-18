@@ -429,6 +429,12 @@ struct OverviewDashboardView: View {
                 .controlSize(.small)
                 .help("在 Finder 中打开")
 
+                if summary?.errorMessage != nil {
+                    Menu("修复") {
+                        Button("重新定位目录…") { appState.relocate(repo) }
+                        Button("从列表移除") { appState.removeRepository(path: repo.path) }
+                    }.fixedSize()
+                }
                 Button("管理") {
                     appState.selectRepository(path: repo.path, tab: .changes)
                 }

@@ -7,6 +7,7 @@ public struct RepositoryItem: Identifiable, Hashable, Codable, Sendable {
     public var path: String
     public var name: String
     public var addedAt: Date
+    public var group: String?
     public var isPinned: Bool
 
     public init(
@@ -641,6 +642,7 @@ public struct AppPreferences: Codable, Hashable, Sendable {
     public var preferredTerminalId: String?
     public var preferredEditorId: String?
     public var showMenuBarBadge: Bool
+    public var repositoryOrder: String?
     public var scanMaxDepth: Int
     public var watchedScanDirectories: [String]
 

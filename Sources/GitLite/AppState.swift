@@ -191,6 +191,7 @@ public final class AppState {
     public var toast: ToastMessage?
 
     // Sheets triggers
+    var showPalette = false
     public var showNewBranchSheet: Bool = false
     public var newBranchStartPoint: String?
     public var showNewTagSheet: Bool = false
@@ -252,6 +253,16 @@ public final class AppState {
     public var allSortedRepositories: [RepositoryItem] {
         repositories.sorted { lhs, rhs in
             if lhs.isPinned != rhs.isPinned { return lhs.isPinned }
+            let left = summaries[lhs.path], right = summaries[rhs.path]
+            switch preferences.repositoryOrder {
+            case "有改动优先":
+                if (left?.hasChanges ?? false) != (right?.hasChanges ?? false) { return left?.hasChanges == true }
+            case "最近提交":
+                let x = Int(left?.lastCommitRelativeDate ?? "") ?? 0
+                let y = Int(right?.lastCommitRelativeDate ?? "") ?? 0
+                if x != y { return x > y }
+            default: break
+            }
             return lhs.name.localizedStandardCompare(rhs.name) == .orderedAscending
         }
     }
@@ -492,6 +503,44 @@ public final class AppState {
             clearActiveRepoTransientState()
         }
         persistState()
+    }
+
+    func editGroup(_ repo: RepositoryItem) {
+        let alert = NSAlert()
+        alert.messageText = "设置仓库分组"
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
+        field.stringValue = repo.group ?? ""
+        field.placeholderString = "留空移出分组"
+        alert.accessoryView = field
+        alert.window.initialFirstResponder = field
+        alert.addButton(withTitle: "保存")
+        alert.addButton(withTitle: "取消")
+        guard alert.runModal() == .alertFirstButtonReturn, let i = repositories.firstIndex(of: repo) else { return }
+        let name = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        repositories[i].group = name.isEmpty ? nil : name
+        persistState()
+    }
+
+    func relocate(_ repo: RepositoryItem) {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        Task {
+            do {
+                let root = try await gitService.repositoryRoot(for: url.path)
+                guard let i = repositories.firstIndex(of: repo), !repositories.contains(where: { $0.path == root && $0.id != repo.id }) else {
+                    showToast(.error, "仓库已在列表中")
+                    return
+                }
+                repositories[i].path = root
+                repositories[i].name = URL(fileURLWithPath: root).lastPathComponent
+                summaries[repo.path] = nil
+                if activeRepositoryPath == repo.path { selectRepository(path: root) }
+                persistState()
+                summaries[root] = await gitService.fetchSummary(at: root)
+            } catch { handleError(error) }
+        }
     }
 
     public func togglePinRepository(path: String) {
