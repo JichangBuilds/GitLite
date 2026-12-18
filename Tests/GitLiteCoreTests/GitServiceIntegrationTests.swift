@@ -280,6 +280,11 @@ struct GitServiceIntegrationTests {
         #expect(report.succeeded == 2)
         #expect(report.failed.isEmpty)
 
+        #expect(report.updated.count == 2)
+        try "dirty".write(to: cloneA.appendingPathComponent("new"), atomically: true, encoding: .utf8)
+        try await runner.runChecked(arguments: ["checkout", "--detach"], in: cloneB.path)
+        let second = await scanner.pullAllRepositories(paths: [cloneA.path, cloneB.path, seed.path])
+        #expect(second.skipped.count == 2 && second.current == [seed.path])
         for path in [cloneA.path, cloneB.path] {
             let status = try await service.fetchStatus(at: path)
             #expect(status.summary.behind == 0)

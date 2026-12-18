@@ -4,7 +4,6 @@ import SwiftUI
 struct BranchesAndTagsView: View {
     @Bindable var appState: AppState
     @State private var branchPendingDelete: BranchInfo?
-    @State private var forceDeleteBranch = false
     @State private var tagPendingDelete: TagInfo?
     @State private var filterText = ""
 
@@ -132,7 +131,7 @@ struct BranchesAndTagsView: View {
             "确认删除本地分支？",
             isPresented: Binding(
                 get: { branchPendingDelete != nil },
-                set: { if !$0 { branchPendingDelete = nil; forceDeleteBranch = false } }
+                set: { if !$0 { branchPendingDelete = nil } }
             ),
             presenting: branchPendingDelete
         ) { branch in

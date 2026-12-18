@@ -586,7 +586,18 @@ public final class AppState {
         }
     }
 
+    func confirm(_ title: String, _ detail: String) -> Bool {
+        let dialog = NSAlert()
+        dialog.alertStyle = .warning
+        dialog.messageText = title
+        dialog.informativeText = detail
+        dialog.addButton(withTitle: "取消")
+        dialog.addButton(withTitle: "确认").hasDestructiveAction = true
+        return dialog.runModal() == .alertSecondButtonReturn
+    }
+
     public func pullAllRepositories() async {
+        guard confirm("批量拉取 \(repositories.count) 个仓库？", "仅快进干净且跟踪上游的分支，跳过游离 HEAD 和操作中的仓库。") else { return }
         guard !repositories.isEmpty, !isPullingAll else { return }
         let targets = repositories.map(\.path)
         guard reserve(targets, "正在批量拉取（Pull）所有远程仓库...") else { return }
@@ -602,12 +613,21 @@ public final class AppState {
             await refreshActiveRepository(reloadAllTabs: false)
         }
 
-        if report.failed.isEmpty {
-            showToast(.success, "全部 Pull 完成（\(report.succeeded)/\(report.total) 个仓库）")
-        } else {
-            let detail = report.failed.map { "\(URL(fileURLWithPath: $0.path).lastPathComponent): $0.error" }.joined(separator: "\n")
-            showToast(.error, "批量 Pull 完成：\(report.succeeded) 成功，\(report.failed.count) 失败", detail: detail)
-        }
+        let alert = NSAlert()
+        alert.messageText = "已更新 \(report.updated.count) · 已最新 \(report.current.count) · 跳过 \(report.skipped.count) · 失败 \(report.failed.count)"
+        let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 460, height: 220))
+        scroll.hasVerticalScroller = true
+        let text = NSTextView(frame: scroll.bounds)
+        text.isEditable = false
+        text.isVerticallyResizable = true
+        var lines = report.updated.map { "已更新  " + $0 }
+        lines += report.current.map { "已最新  " + $0 }
+        lines += report.skipped.map { "跳过  \($0.path)  \($0.error)" }
+        lines += report.failed.map { "失败  \($0.path)  \($0.error)" }
+        text.string = lines.joined(separator: "\n")
+        scroll.documentView = text
+        alert.accessoryView = scroll
+        alert.runModal()
     }
 
     // MARK: - Active Repository Refresh
@@ -822,6 +842,7 @@ public final class AppState {
 
     public func pushRepo(at path: String? = nil, forceWithLease: Bool = false) async {
         guard let repoPath = path ?? activeRepositoryPath else { return }
+        if forceWithLease && !confirm("强制推送 \(summaries[repoPath]?.branchName ?? "当前分支")？", "\(repoPath)\n即使使用 lease 保护，仍可能覆盖远程引用并丢失提交。") { return }
         let needsUpstream = (summaries[repoPath]?.upstream == nil)
         await runGitAction(repoPath, "正在推送到远程 (Push)...") {
             try await self.gitService.push(at: repoPath, setUpstream: needsUpstream, forceWithLease: forceWithLease)
@@ -970,6 +991,7 @@ public final class AppState {
 
     public func cherryPickCommit(_ commit: CommitInfo) async {
         guard let repoPath = activeRepositoryPath else { return }
+        guard confirm("应用 \(commit.shortHash) 到当前分支？", repoPath) else { return }
         await runGitAction(repoPath, "正在 Cherry-pick \(commit.shortHash)...") {
             try await self.gitService.cherryPick(at: repoPath, hash: commit.hash)
             await self.refreshActiveRepository(reloadAllTabs: false)
@@ -979,6 +1001,7 @@ public final class AppState {
 
     public func revertCommit(_ commit: CommitInfo) async {
         guard let repoPath = activeRepositoryPath else { return }
+        guard confirm("生成撤销 \(commit.shortHash) 的新提交？", repoPath) else { return }
         await runGitAction(repoPath, "正在撤销提交 \(commit.shortHash)...") {
             try await self.gitService.revertCommit(at: repoPath, hash: commit.hash)
             await self.refreshActiveRepository(reloadAllTabs: false)
@@ -1042,6 +1065,7 @@ public final class AppState {
 
     public func mergeBranch(_ branch: BranchInfo) async {
         guard let repoPath = activeRepositoryPath else { return }
+        guard confirm("将 \(branch.name) 合并到 \(activeSummary?.branchName ?? "当前分支")？", repoPath) else { return }
         await runGitAction(repoPath, "正在合并分支 \(branch.name)...") {
             try await self.gitService.mergeBranch(at: repoPath, name: branch.name)
             await self.refreshActiveRepository(reloadAllTabs: false)
