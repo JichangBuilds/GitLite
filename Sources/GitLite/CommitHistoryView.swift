@@ -4,6 +4,7 @@ import SwiftUI
 struct CommitHistoryView: View {
     @Bindable var appState: AppState
 
+    @State private var expandedHash: String?
     private let rowHeight: CGFloat = 32
     private var maxGraphLanes: Int {
         max(1, min(10, appState.graphRows.map(\.laneCount).max() ?? 1))
@@ -26,6 +27,11 @@ struct CommitHistoryView: View {
 
     private var historyToolbar: some View {
         HStack(spacing: 10) {
+            Picker("检索", selection: $appState.searchMode) {
+                ForEach(HistorySearch.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+            }.labelsHidden().frame(width: 84)
+                .help("综合检索最近 600 条，说明、作者和代码检索全部历史")
+                .onChange(of: appState.searchMode) { appState.updateCommitSearchQuery(appState.commitSearchQuery) }
             HStack(spacing: 6) {
                 Image(systemName: "magnifyingglass")
                     .foregroundStyle(.secondary)
@@ -114,7 +120,7 @@ struct CommitHistoryView: View {
                     LazyVStack(spacing: 0) {
                         ForEach(appState.graphRows) { row in
                             CommitGraphRowView(
-                                row: row,
+                                row: row, query: appState.commitSearchQuery,
                                 rowHeight: rowHeight,
                                 graphWidth: graphColumnWidth,
                                 isSelected: appState.selectedCommit?.hash == row.commit.hash,
@@ -142,7 +148,7 @@ struct CommitHistoryView: View {
                             )
                         }
 
-                        if appState.commitSearchQuery.isEmpty && appState.commits.count >= appState.commitLimit {
+                        if appState.commits.count >= appState.commitLimit {
                             Button("加载更多历史提交...") {
                                 Task { await appState.loadMoreCommits() }
                             }
@@ -185,11 +191,17 @@ struct CommitHistoryView: View {
                     }
 
                     if !commit.body.isEmpty {
-                        Text(commit.body)
-                            .font(.system(size: 12))
-                            .foregroundStyle(.secondary)
-                            .textSelection(.enabled)
-                            .lineLimit(4)
+                        let expanded = expandedHash == commit.hash
+                        HStack(alignment: .top) {
+                            if expanded {
+                                ScrollView { Text(commit.body).frame(maxWidth: .infinity, alignment: .leading) }
+                                    .frame(maxHeight: 160)
+                            } else {
+                                Text(commit.body).lineLimit(3)
+                            }
+                            Button(expanded ? "收起" : "展开全部") { expandedHash = expanded ? nil : commit.hash }
+                                .buttonStyle(.link)
+                        }.font(.system(size: 12)).textSelection(.enabled)
                     }
 
                     HStack(spacing: 14) {
@@ -301,6 +313,14 @@ struct CommitHistoryView: View {
 
 private struct CommitGraphRowView: View {
     let row: CommitGraphRow
+    let query: String
+    private func highlighted(_ value: String) -> Text {
+        var text = AttributedString(value)
+        if !query.isEmpty, let range = text.range(of: query, options: .caseInsensitive) {
+            text[range].backgroundColor = .yellow.opacity(0.36)
+        }
+        return Text(text)
+    }
     let rowHeight: CGFloat
     let graphWidth: CGFloat
     let isSelected: Bool
@@ -315,15 +335,17 @@ private struct CommitGraphRowView: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            CommitGraphCellCanvas(row: row, laneSpacing: 16)
-                .frame(width: graphWidth, height: rowHeight)
+            if query.isEmpty && row.laneCount > 0 {
+                CommitGraphCellCanvas(row: row, laneSpacing: 16)
+                    .frame(width: graphWidth, height: rowHeight)
+            }
 
             // Ref pills + Commit Subject
             HStack(spacing: 5) {
                 ForEach(row.commit.refs.prefix(4)) { ref in
                     RefBadgePill(ref: ref)
                 }
-                Text(row.commit.subject)
+                highlighted(row.commit.subject)
                     .font(.system(size: 12.5, weight: (row.commit.isHead || isSelected) ? .semibold : .regular))
                     .foregroundStyle(isSelected ? .white : .primary)
                     .lineLimit(1)
@@ -331,7 +353,7 @@ private struct CommitGraphRowView: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
 
-            Text(row.commit.authorName)
+            highlighted(row.commit.authorName)
                 .font(.system(size: 11.5))
                 .foregroundStyle(isSelected ? Color.white.opacity(0.85) : .secondary)
                 .lineLimit(1)
@@ -344,7 +366,7 @@ private struct CommitGraphRowView: View {
                 .frame(width: 90, alignment: .trailing)
 
             Button(action: onCopyHash) {
-                Text(row.commit.shortHash)
+                highlighted(row.commit.shortHash)
                     .font(.system(size: 11, design: .monospaced))
                     .foregroundStyle(isSelected ? .white : .secondary)
             }

@@ -51,6 +51,11 @@ struct GitServiceIntegrationTests {
 
         let commits = try await service.fetchCommits(at: repo.path)
         #expect(commits.count == 1)
+        for (mode, term) in [(HistorySearch.message, "基础"), (.author, "Tester"), (.code, "你好")] {
+            let matches = try await service.fetchCommits(at: repo.path, searchQuery: term, mode: mode)
+            #expect(matches.count == 1)
+            #expect(CommitGraphLayout.buildRows(for: matches, searching: true).first?.laneCount == 0)
+        }
         let previous = try await service.lastMessage(at: repo.path)
         #expect(previous.summary == "初始化仓库" && previous.body == "添加中文笔记与基础内容")
         #expect(commits[0].subject == "初始化仓库")

@@ -53,7 +53,10 @@ public enum CommitGraphLayout {
         var colorIndex: Int
     }
 
-    public static func buildRows(for commits: [CommitInfo]) -> [CommitGraphRow] {
+    public static func buildRows(for commits: [CommitInfo], searching: Bool = false) -> [CommitGraphRow] {
+        if searching {
+            return commits.map { CommitGraphRow(commit: $0, lane: 0, colorIndex: 0, passThroughLanes: [], incomingEdges: [], outgoingEdges: [], laneCount: 0) }
+        }
         guard !commits.isEmpty else { return [] }
 
         var activeLanes: [LaneSlot?] = []

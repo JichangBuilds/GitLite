@@ -127,6 +127,7 @@ public final class AppState {
     // Active repository history & commit graph state
     public var commits: [CommitInfo] = []
     public var graphRows: [CommitGraphRow] = []
+    public var searchMode: HistorySearch = .recent
     public var commitSearchQuery: String = ""
     public var showAllBranchesInGraph: Bool = true
     public var commitLimit: Int = 150
@@ -886,11 +887,11 @@ public final class AppState {
                 at: repoPath,
                 limit: commitLimit,
                 allBranches: showAllBranchesInGraph,
-                searchQuery: commitSearchQuery
+                searchQuery: commitSearchQuery, mode: searchMode
             )
             guard !Task.isCancelled, activeRepositoryPath == repoPath else { return }
             self.commits = list
-            self.graphRows = CommitGraphLayout.buildRows(for: list)
+            self.graphRows = CommitGraphLayout.buildRows(for: list, searching: !commitSearchQuery.isEmpty)
 
             if let existing = selectedCommit, list.contains(where: { $0.hash == existing.hash }) {
                 await selectCommit(existing)
@@ -909,6 +910,7 @@ public final class AppState {
     }
 
     public func updateCommitSearchQuery(_ newValue: String) {
+        commitLimit = 150
         commitSearchQuery = newValue
         reads["loadCommits"]?.cancel()
         searchDebounceTask?.cancel()

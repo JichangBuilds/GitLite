@@ -1,5 +1,12 @@
 import Foundation
 
+public enum HistorySearch: String, CaseIterable, Sendable {
+    case recent = "综合"
+    case message = "说明"
+    case author = "作者"
+    case code = "代码"
+}
+
 public final class GitService: Sendable {
     public let runner: GitCommandRunner
 
@@ -438,11 +445,11 @@ public final class GitService: Sendable {
         limit: Int = 200,
         skip: Int = 0,
         allBranches: Bool = true,
-        searchQuery: String = ""
+        searchQuery: String = "", mode: HistorySearch = .recent
     ) async throws -> [CommitInfo] {
         let format = "%H%x1f%h%x1f%P%x1f%an%x1f%ae%x1f%at%x1f%ar%x1f%D%x1f%s%x1f%b%x1e"
         let trimmedQuery = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-        let effectiveLimit = trimmedQuery.isEmpty ? limit : max(limit, 600)
+        let effectiveLimit = trimmedQuery.isEmpty || mode != .recent ? limit : max(limit, 600)
 
         var args = [
             "log",
@@ -456,6 +463,14 @@ public final class GitService: Sendable {
             args.append("--all")
         }
 
+        if !trimmedQuery.isEmpty {
+            switch mode {
+            case .recent: break
+            case .message: args += ["-i", "-F", "--grep=" + trimmedQuery]
+            case .author: args += ["-i", "-F", "--author=" + trimmedQuery]
+            case .code: args += ["-S" + trimmedQuery]
+            }
+        }
         let result = try await runner.run(arguments: args, in: repoPath, timeoutSeconds: 20)
         if !result.succeeded {
             let lower = result.stderr.lowercased()
@@ -466,7 +481,7 @@ public final class GitService: Sendable {
         }
 
         let commits = GitParsers.parseCommits(result.stdout)
-        guard !trimmedQuery.isEmpty else {
+        guard !trimmedQuery.isEmpty, mode == .recent else {
             return commits
         }
 
