@@ -176,7 +176,7 @@ public final class GitService: Sendable {
 
     // MARK: - Diff
 
-    public func fetchDiff(at repoPath: String, file: FileChange) async throws -> FileDiff {
+    public func fetchDiff(at repoPath: String, file: FileChange, ignoreSpace: Bool = false, context: Int = 3) async throws -> FileDiff {
         if file.isUntracked && !file.isStaged {
             let fullURL = URL(fileURLWithPath: repoPath).appendingPathComponent(file.path)
             var isDir: ObjCBool = false
@@ -187,7 +187,8 @@ public final class GitService: Sendable {
             return GitParsers.buildUntrackedFileDiff(relativePath: file.path, data: data)
         }
 
-        var args = ["diff", "--no-ext-diff", "--unified=3"]
+        var args = ["diff", "--no-ext-diff", "--unified=\(context)"]
+        if ignoreSpace { args.append("-w") }
         if file.isStaged {
             args.append("--cached")
         }
@@ -512,9 +513,9 @@ public final class GitService: Sendable {
         return GitParsers.parseCommitFiles(nameStatusOutput: nameStatus, numstatOutput: numstat)
     }
 
-    public func fetchCommitFileDiff(at repoPath: String, hash: String, filePath: String) async throws -> FileDiff {
+    public func fetchCommitFileDiff(at repoPath: String, hash: String, filePath: String, ignoreSpace: Bool = false, context: Int = 3) async throws -> FileDiff {
         let output = try await runner.runChecked(
-            arguments: ["show", "--format=", "-m", "--first-parent", "--no-ext-diff", "--unified=3", hash, "--", filePath],
+            arguments: ["show", "--format=", "-m", "--first-parent", "--no-ext-diff", "--unified=\(context)"] + (ignoreSpace ? ["-w"] : []) + [hash, "--", filePath],
             in: repoPath,
             timeoutSeconds: 15
         )

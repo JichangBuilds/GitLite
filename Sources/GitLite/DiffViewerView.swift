@@ -2,6 +2,12 @@ import GitLiteCore
 import SwiftUI
 
 struct DiffViewerView: View {
+    @Bindable var appState: AppState
+    @AppStorage("wrapLines") private var wrap = true
+    @State private var expanded = false
+    @State private var search = ""
+    @State private var index = 0
+    @FocusState private var finding: Bool
     let fileDiff: FileDiff?
     let fileChange: FileChange?
     let repoPath: String?
@@ -37,6 +43,8 @@ struct DiffViewerView: View {
                         systemImage: "doc.text.magnifyingglass",
                         description: Text("为保持界面流畅，已跳过超过 1.5 MB 未跟踪文件的文本预览。")
                     )
+                } else if !expanded && diff.exceedsPreviewLimit {
+                    Button("差异较大，点击展开") { expanded = true }.frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else if diff.hunks.isEmpty {
                     ContentUnavailableView(
                         "无文本内容变化",
@@ -44,22 +52,7 @@ struct DiffViewerView: View {
                         description: Text("该文件可能仅包含空内容、权限变更或重命名。")
                     )
                 } else {
-                    ScrollView([.vertical]) {
-                        LazyVStack(alignment: .leading, spacing: 12) {
-                            ForEach(diff.hunks) { hunk in
-                                DiffHunkCardView(
-                                    hunk: hunk,
-                                    viewMode: viewMode,
-                                    isStaged: fileChange?.isStaged ?? false,
-                                    allowHunkActions: allowHunkActions && !(fileChange?.isConflicted ?? false),
-                                    onStageHunk: { onStageHunk?(hunk) },
-                                    onUnstageHunk: { onUnstageHunk?(hunk) },
-                                    onRequestDiscardHunk: { hunkPendingDiscard = hunk }
-                                )
-                            }
-                        }
-                        .padding(12)
-                    }
+                    content(diff)
                     .background(Color(nsColor: .textBackgroundColor))
                 }
             } else if isLoading {
@@ -73,6 +66,7 @@ struct DiffViewerView: View {
                 )
             }
         }
+        .onChange(of: fileDiff?.id) { expanded = false; index = 0; search = "" }
         .alert(
             "确认丢弃此代码块？",
             isPresented: Binding(
@@ -88,6 +82,53 @@ struct DiffViewerView: View {
             }
         } message: { hunk in
             Text("将撤销 \(hunk.header) 中的未暂存改动，此操作无法撤销。")
+        }
+    }
+
+    private func content(_ diff: FileDiff) -> some View {
+        ScrollViewReader { proxy in
+            HStack(spacing: 8) {
+                Toggle("换行", isOn: $wrap)
+                Button("查找", systemImage: "magnifyingglass") { finding = true }
+                    .labelStyle(.iconOnly).keyboardShortcut("f")
+                TextField("查找", text: $search).focused($finding)
+                    .onSubmit { jump(1, diff, proxy) }
+                ForEach([-1, 1], id: \.self) { step in
+                    Button(step < 0 ? "上一个" : "下一个", systemImage: step < 0 ? "arrow.up" : "arrow.down") {
+                        jump(step, diff, proxy)
+                    }.labelStyle(.iconOnly).keyboardShortcut(step < 0 ? .upArrow : .downArrow, modifiers: .option)
+                }
+            }.controlSize(.small).padding(6)
+            GeometryReader { geometry in
+                let columns = diff.hunks.lazy.flatMap(\.lines).map { min(10000, $0.content.utf8.count) }.max() ?? 0
+                let width = max(geometry.size.width, CGFloat(columns * 9 + 150) * (viewMode == .unified ? 1 : 2))
+                ScrollView(wrap ? .vertical : [.horizontal, .vertical]) {
+                    LazyVStack(alignment: .leading, spacing: 0) {
+                        ForEach(diff.hunks) { hunk in
+                            DiffHunkCardView(
+                                hunk: hunk, viewMode: viewMode, isStaged: fileChange?.isStaged ?? false,
+                                allowHunkActions: allowHunkActions && !appState.ignoreSpace && !(fileChange?.isConflicted ?? false),
+                                onStageHunk: { onStageHunk?(hunk) },
+                                onUnstageHunk: { onUnstageHunk?(hunk) },
+                                onRequestDiscardHunk: { hunkPendingDiscard = hunk }, search: search
+                            ).id(hunk.id)
+                        }
+                    }.frame(width: wrap ? geometry.size.width : width, alignment: .leading)
+                }
+            }
+        }
+    }
+
+    private func jump(_ step: Int, _ diff: FileDiff, _ proxy: ScrollViewProxy) {
+        let hunks = diff.hunks
+        guard !hunks.isEmpty else { return }
+        for offset in 1...hunks.count {
+            let next = (index + step * offset + hunks.count) % hunks.count
+            if search.isEmpty || hunks[next].lines.contains(where: { $0.content.localizedCaseInsensitiveContains(search) }) {
+                index = next
+                proxy.scrollTo(hunks[next].id, anchor: .top)
+                return
+            }
         }
     }
 
@@ -110,7 +151,7 @@ struct DiffViewerView: View {
                             .lineLimit(1)
                     }
                 }
-                let dir = URL(fileURLWithPath: diff.filePath).deletingLastPathComponent().path
+                let dir = (diff.filePath as NSString).deletingLastPathComponent
                 if dir != "/" && dir != "." && !dir.isEmpty {
                     Text(dir.trimmingCharacters(in: CharacterSet(charactersIn: "/")))
                         .font(.system(size: 11))
@@ -137,6 +178,16 @@ struct DiffViewerView: View {
             }
 
             Spacer()
+
+            Menu {
+                Toggle("忽略空白（只读代码块）", isOn: $appState.ignoreSpace)
+                Button("展开上下 20 行") { appState.contextLines += 20 }
+                Button("恢复 3 行上下文") { appState.contextLines = 3 }
+            } label: {
+                Image(systemName: appState.ignoreSpace ? "line.3.horizontal.decrease.circle.fill" : "slider.horizontal.3")
+            }.fixedSize()
+                .onChange(of: appState.ignoreSpace) { Task { await appState.reloadPreview() } }
+                .onChange(of: appState.contextLines) { Task { await appState.reloadPreview() } }
 
             Picker("", selection: $viewMode) {
                 ForEach(DiffViewMode.allCases, id: \.self) { mode in
@@ -183,9 +234,11 @@ struct DiffHunkCardView: View {
     let onStageHunk: () -> Void
     let onUnstageHunk: () -> Void
     let onRequestDiscardHunk: () -> Void
+    var search = ""
+    @State private var hovering = false
 
     var body: some View {
-        VStack(spacing: 0) {
+        LazyVStack(spacing: 0) {
             // Hunk Header Bar
             HStack(spacing: 8) {
                 Text("@@ -\(hunk.oldStart),\(hunk.oldCount) +\(hunk.newStart),\(hunk.newCount) @@")
@@ -225,7 +278,7 @@ struct DiffHunkCardView: View {
                                     .font(.system(size: 11, weight: .medium))
                             }
                             .buttonStyle(.borderedProminent)
-                            .tint(.green)
+                            .tint(.secondary)
                             .controlSize(.small)
                         }
                     }
@@ -234,6 +287,8 @@ struct DiffHunkCardView: View {
             .padding(.horizontal, 10)
             .padding(.vertical, 6)
             .background(Color.blue.opacity(0.06))
+            .opacity(hovering ? 1 : 0.78)
+            .onHover { hovering = $0 }
 
             Divider()
 
@@ -252,30 +307,23 @@ struct DiffHunkCardView: View {
     }
 
     private var unifiedLinesView: some View {
-        ScrollView(.horizontal, showsIndicators: true) {
-            VStack(alignment: .leading, spacing: 0) {
-                ForEach(hunk.lines) { line in
-                    UnifiedDiffLineRow(line: line)
-                }
-            }
-            .frame(minWidth: 520, alignment: .leading)
-            .textSelection(.enabled)
-        }
+        let pairs = hunk.pairedLines
+        return ForEach(hunk.lines) { line in
+            UnifiedDiffLineRow(line: line, other: pairs[line.id], search: search)
+        }.textSelection(.enabled)
     }
 
     private var splitLinesView: some View {
-        let rows = hunk.splitRows
-        return VStack(spacing: 0) {
-            ForEach(rows) { row in
-                SplitDiffLineRow(row: row)
-            }
-        }
-        .textSelection(.enabled)
+        ForEach(hunk.splitRows) { row in
+            SplitDiffLineRow(row: row, search: search)
+        }.textSelection(.enabled)
     }
 }
 
 private struct UnifiedDiffLineRow: View {
     let line: DiffLine
+    let other: DiffLine?
+    let search: String
 
     private var rowBackground: Color {
         switch line.kind {
@@ -327,14 +375,14 @@ private struct UnifiedDiffLineRow: View {
 
             Rectangle()
                 .fill(Color.primary.opacity(0.08))
-                .frame(width: 1)
+                .frame(width: 0.5)
 
             Text(prefixChar)
                 .frame(width: 18, alignment: .center)
                 .foregroundStyle(prefixColor)
                 .fontWeight(.semibold)
 
-            Text(line.content.isEmpty ? " " : line.content)
+            CodeText(line: line, other: other, search: search)
                 .foregroundStyle(line.kind == .noNewline ? .secondary : .primary)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.trailing, 12)
@@ -347,6 +395,7 @@ private struct UnifiedDiffLineRow: View {
 
 private struct SplitDiffLineRow: View {
     let row: SplitDiffRow
+    let search: String
 
     var body: some View {
         HStack(alignment: .top, spacing: 0) {
@@ -355,7 +404,7 @@ private struct SplitDiffLineRow: View {
 
             Rectangle()
                 .fill(Color.primary.opacity(0.12))
-                .frame(width: 1)
+                .frame(width: 0.5)
 
             splitHalf(line: row.right, isRightSide: true)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -411,7 +460,7 @@ private struct SplitDiffLineRow: View {
                     .foregroundStyle(markerColor)
                     .fontWeight(.semibold)
 
-                Text(line.content.isEmpty ? " " : line.content)
+                CodeText(line: line, other: isRightSide ? row.left : row.right, search: search)
                     .foregroundStyle(line.kind == .noNewline ? .secondary : .primary)
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)

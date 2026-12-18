@@ -66,6 +66,12 @@ public final class AppState {
 
     // Active repository working tree state
     public var workingStatus: WorkingTreeStatus?
+    var ignoreSpace = false
+    var contextLines = 3
+    func reloadPreview() async {
+        if activeTab == .changes, let selectedFile { await loadDiff(for: selectedFile) }
+        if activeTab == .history, let selectedCommitFile { await selectCommitFile(selectedCommitFile) }
+    }
     public var selectedFile: FileChange?
     public var selectedFileDiff: FileDiff?
     public var isLoadingDiff: Bool = false
@@ -685,7 +691,7 @@ public final class AppState {
         isLoadingDiff = true
         defer { if !Task.isCancelled { isLoadingDiff = false } }
         do {
-            let diff = try await gitService.fetchDiff(at: repoPath, file: file)
+            let diff = try await gitService.fetchDiff(at: repoPath, file: file, ignoreSpace: ignoreSpace, context: contextLines)
             if !Task.isCancelled, selectedFile?.id == file.id {
                 selectedFileDiff = diff
             }
@@ -979,7 +985,7 @@ public final class AppState {
         guard let repoPath = activeRepositoryPath, let commit = selectedCommit else { return }
         selectedCommitFile = file
         do {
-            let diff = try await gitService.fetchCommitFileDiff(at: repoPath, hash: commit.hash, filePath: file.path)
+            let diff = try await gitService.fetchCommitFileDiff(at: repoPath, hash: commit.hash, filePath: file.path, ignoreSpace: ignoreSpace, context: contextLines)
             if !Task.isCancelled, selectedCommit?.hash == commit.hash && selectedCommitFile?.id == file.id {
                 selectedCommitFileDiff = diff
             }

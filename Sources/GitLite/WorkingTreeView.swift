@@ -34,7 +34,7 @@ struct WorkingTreeView: View {
             leftColumn
                 .frame(minWidth: 270, idealWidth: 310, maxWidth: 440)
 
-            DiffViewerView(
+            DiffViewerView(appState: appState,
                 fileDiff: appState.selectedFileDiff,
                 fileChange: appState.selectedFile,
                 repoPath: appState.activeRepositoryPath,

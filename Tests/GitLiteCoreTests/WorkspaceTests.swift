@@ -5,6 +5,15 @@ import GitLiteCore
 
 @MainActor
 struct WorkspaceTests {
+    @Test func diffHighlights() throws {
+        let diff = try #require(GitParsers.parseUnifiedDiff("diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -1 +1 @@\n-let a = 1\n+let a = 2\n").first)
+        let hunk = try #require(diff.hunks.first)
+        let line = try #require(hunk.lines.last)
+        let text = CodeText(line: line, other: hunk.pairedLines[line.id], search: "").styled
+        #expect(text.runs.count >= 3)
+        #expect(FileDiff(filePath: "large", rawText: String(repeating: "a", count: 1_000_001)).exceedsPreviewLimit)
+    }
+
     private func workspace() -> AppState {
         AppState(store: RepositoryStore(configURL: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)))
     }

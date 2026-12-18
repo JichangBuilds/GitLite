@@ -285,7 +285,7 @@ struct CommitHistoryView: View {
                     }
                     .frame(minWidth: 210, idealWidth: 250, maxWidth: 360)
 
-                    DiffViewerView(
+                    DiffViewerView(appState: appState,
                         fileDiff: appState.selectedCommitFileDiff,
                         fileChange: nil,
                         repoPath: appState.activeRepositoryPath,

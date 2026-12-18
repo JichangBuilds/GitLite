@@ -745,3 +745,22 @@ public enum GitError: LocalizedError, Sendable, Equatable {
         return "Git 执行出错（\(fallbackCommand)）：\(stderr)"
     }
 }
+
+extension FileDiff {
+    public var exceedsPreviewLimit: Bool {
+        rawText.utf8.count > 1_000_000 || hunks.reduce(0) { $0 + $1.lines.count } > 3000
+    }
+}
+
+extension DiffHunk {
+    public var pairedLines: [Int: DiffLine] {
+        var pairs: [Int: DiffLine] = [:]
+        for row in splitRows {
+            if let left = row.left, let right = row.right, left.kind == .deletion, right.kind == .addition {
+                pairs[left.id] = right
+                pairs[right.id] = left
+            }
+        }
+        return pairs
+    }
+}
