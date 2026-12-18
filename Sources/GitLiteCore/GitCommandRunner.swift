@@ -1,7 +1,8 @@
 import Foundation
 
 public struct GitCommandResult: Sendable {
-    public let stdout: String
+    public let bytes: Data
+    public var stdout: String { String(decoding: bytes, as: UTF8.self) }
     public let stderr: String
     public let exitCode: Int32
 
@@ -185,10 +186,9 @@ public final class GitCommandRunner: Sendable {
                     continuation.resume(throwing: GitError.commandFailed(command: "git", exitCode: -1, stderr: "Git 输出超过 16 MiB，请缩小查询范围"))
                     return
                 }
-                let stdout = String(decoding: box.stdoutData, as: UTF8.self)
                 let stderr = String(decoding: box.stderrData, as: UTF8.self)
                 continuation.resume(returning: GitCommandResult(
-                    stdout: stdout,
+                    bytes: box.stdoutData,
                     stderr: stderr,
                     exitCode: process.terminationStatus
                 ))

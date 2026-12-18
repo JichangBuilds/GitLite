@@ -39,6 +39,11 @@ struct DiffViewerView: View {
                 if isLoading {
                     ProgressView("正在加载差异...")
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else if let repoPath, ImageComparison.supports(diff.filePath) {
+                    ImageComparison(service: appState.gitService, path: repoPath, diff: diff, change: fileChange,
+                                    revision: fileChange == nil ? appState.selectedCommit?.hash : nil)
+                        .id([repoPath, diff.filePath, fileChange?.id ?? appState.selectedCommit?.hash ?? "",
+                             String(appState.activeSummary?.lastUpdated.timeIntervalSince1970 ?? 0)])
                 } else if diff.isBinary {
                     ContentUnavailableView(
                         "二进制文件",

@@ -49,6 +49,17 @@ struct GitServiceIntegrationTests {
         #expect(text == "one\nnew\nthree\n")
     }
 
+    @Test func rawImageVersions() async throws {
+        let dir = try makeTempDir(prefix: "image")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try await initRepo(at: dir)
+        let bytes = Data([137,80,78,71,13,10,26,10,0,255])
+        try bytes.write(to: dir.appendingPathComponent("图.png"))
+        try await service.stageAll(at: dir.path)
+        let result = try await runner.run(arguments: ["show", ":图.png"], in: dir.path)
+        #expect(result.bytes == bytes)
+    }
+
     @Test func literalBatch() async throws {
         let repo = try makeTempDir(prefix: "batch")
         defer { try? FileManager.default.removeItem(at: repo) }
