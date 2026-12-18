@@ -1,0 +1,494 @@
+import GitLiteCore
+import SwiftUI
+
+struct WorkingTreeView: View {
+    @Bindable var appState: AppState
+    @State private var filePendingDiscard: FileChange?
+    @State private var showStagedSection = true
+    @State private var showUnstagedSection = true
+
+    private var staged: [FileChange] {
+        appState.workingStatus?.staged ?? []
+    }
+
+    private var unstaged: [FileChange] {
+        appState.workingStatus?.unstaged ?? []
+    }
+
+    private var conflicted: [FileChange] {
+        appState.workingStatus?.conflicted ?? []
+    }
+
+    private var canCommitDirectly: Bool {
+        let hasMessage = !appState.commitSummaryText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        return hasMessage && (!staged.isEmpty || appState.commitAmend)
+    }
+
+    private var canStageAllAndCommit: Bool {
+        let hasMessage = !appState.commitSummaryText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        return hasMessage && staged.isEmpty && !unstaged.isEmpty && !appState.commitAmend
+    }
+
+    var body: some View {
+        HSplitView {
+            leftColumn
+                .frame(minWidth: 270, idealWidth: 310, maxWidth: 440)
+
+            DiffViewerView(
+                fileDiff: appState.selectedFileDiff,
+                fileChange: appState.selectedFile,
+                repoPath: appState.activeRepositoryPath,
+                viewMode: Binding(
+                    get: { appState.preferences.diffViewMode },
+                    set: {
+                        appState.preferences.diffViewMode = $0
+                        appState.persistState()
+                    }
+                ),
+                isLoading: appState.isLoadingDiff,
+                allowHunkActions: true,
+                onStageFile: {
+                    if let file = appState.selectedFile {
+                        Task { await appState.stageFile(file) }
+                    }
+                },
+                onUnstageFile: {
+                    if let file = appState.selectedFile {
+                        Task { await appState.unstageFile(file) }
+                    }
+                },
+                onStageHunk: { hunk in
+                    Task { await appState.stageHunk(hunk) }
+                },
+                onUnstageHunk: { hunk in
+                    Task { await appState.unstageHunk(hunk) }
+                },
+                onDiscardHunk: { hunk in
+                    Task { await appState.discardHunk(hunk) }
+                }
+            )
+            .frame(minWidth: 420)
+        }
+        .alert(
+            "确认丢弃文件修改？",
+            isPresented: Binding(
+                get: { filePendingDiscard != nil },
+                set: { if !$0 { filePendingDiscard = nil } }
+            ),
+            presenting: filePendingDiscard
+        ) { file in
+            Button("取消", role: .cancel) {}
+            Button(file.isUntracked ? "移到废纸篓" : "丢弃更改", role: .destructive) {
+                Task { await appState.discardFile(file) }
+                filePendingDiscard = nil
+            }
+        } message: { file in
+            if file.isUntracked {
+                Text("未跟踪文件 “\(file.path)” 将被移入废纸篓。")
+            } else {
+                Text("将还原 “\(file.path)” 工作区中的所有未暂存修改，此操作无法撤销。")
+            }
+        }
+    }
+
+    private var leftColumn: some View {
+        VStack(spacing: 0) {
+            if let summary = appState.activeSummary, summary.hasSpecialOperation {
+                specialOperationBanner(summary: summary)
+                Divider()
+            }
+
+            // File Lists
+            if staged.isEmpty && unstaged.isEmpty && conflicted.isEmpty {
+                VStack(spacing: 10) {
+                    Image(systemName: "checkmark.seal.fill")
+                        .font(.system(size: 32))
+                        .foregroundStyle(.green.opacity(0.85))
+                    Text("工作区非常干净")
+                        .font(.system(size: 14, weight: .semibold))
+                    Text("当前分支没有未提交的本地更改。")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .padding()
+            } else {
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 0) {
+                        if !conflicted.isEmpty {
+                            sectionHeader(
+                                title: "合并冲突",
+                                count: conflicted.count,
+                                tint: .pink,
+                                isExpanded: .constant(true)
+                            ) {
+                                EmptyView()
+                            }
+                            ForEach(conflicted) { file in
+                                FileChangeRowView(
+                                    file: file,
+                                    isSelected: appState.selectedFile?.id == file.id,
+                                    onSelect: { Task { await appState.loadDiff(for: file) } },
+                                    onPrimaryAction: { Task { await appState.stageFile(file) } },
+                                    onDiscard: nil,
+                                    onRevealInFinder: { reveal(file) },
+                                    onOpenInEditor: { openInEditor(file) }
+                                )
+                            }
+                        }
+
+                        // Staged Section
+                        sectionHeader(
+                            title: "已暂存更改",
+                            count: staged.count,
+                            tint: .green,
+                            isExpanded: $showStagedSection
+                        ) {
+                            if !staged.isEmpty {
+                                Button("全部取消") {
+                                    Task { await appState.unstageAll() }
+                                }
+                                .buttonStyle(.borderless)
+                                .font(.system(size: 11))
+                                .foregroundStyle(.secondary)
+                            }
+                        }
+
+                        if showStagedSection {
+                            if staged.isEmpty {
+                                Text("暂无已暂存文件")
+                                    .font(.system(size: 11.5))
+                                    .foregroundStyle(.tertiary)
+                                    .padding(.horizontal, 14)
+                                    .padding(.vertical, 8)
+                            } else {
+                                ForEach(staged) { file in
+                                    FileChangeRowView(
+                                        file: file,
+                                        isSelected: appState.selectedFile?.id == file.id,
+                                        onSelect: { Task { await appState.loadDiff(for: file) } },
+                                        onPrimaryAction: { Task { await appState.unstageFile(file) } },
+                                        onDiscard: nil,
+                                        onRevealInFinder: { reveal(file) },
+                                        onOpenInEditor: { openInEditor(file) }
+                                    )
+                                }
+                            }
+                        }
+
+                        Divider().padding(.vertical, 4)
+
+                        // Unstaged Section
+                        sectionHeader(
+                            title: "未暂存更改",
+                            count: unstaged.count,
+                            tint: .orange,
+                            isExpanded: $showUnstagedSection
+                        ) {
+                            if !unstaged.isEmpty {
+                                Button("全部暂存") {
+                                    Task { await appState.stageAll() }
+                                }
+                                .buttonStyle(.borderless)
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundStyle(.blue)
+                            }
+                        }
+
+                        if showUnstagedSection {
+                            if unstaged.isEmpty {
+                                Text("暂无未暂存文件")
+                                    .font(.system(size: 11.5))
+                                    .foregroundStyle(.tertiary)
+                                    .padding(.horizontal, 14)
+                                    .padding(.vertical, 8)
+                            } else {
+                                ForEach(unstaged) { file in
+                                    FileChangeRowView(
+                                        file: file,
+                                        isSelected: appState.selectedFile?.id == file.id,
+                                        onSelect: { Task { await appState.loadDiff(for: file) } },
+                                        onPrimaryAction: { Task { await appState.stageFile(file) } },
+                                        onDiscard: { filePendingDiscard = file },
+                                        onRevealInFinder: { reveal(file) },
+                                        onOpenInEditor: { openInEditor(file) }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    .padding(.vertical, 6)
+                }
+            }
+
+            Divider()
+
+            // Commit Composer
+            commitComposer
+        }
+        .background(Color(nsColor: .controlBackgroundColor))
+    }
+
+    @ViewBuilder
+    private func specialOperationBanner(summary: RepositorySummary) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .foregroundStyle(.orange)
+            Text(summary.specialOperationLabel ?? "进行中操作")
+                .font(.system(size: 12, weight: .semibold))
+            Spacer()
+            if summary.isMerging {
+                Button("中止合并") {
+                    Task { await appState.abortMerge() }
+                }
+                .controlSize(.small)
+                .tint(.red)
+            } else if summary.isRebasing {
+                Button("继续") {
+                    Task { await appState.continueRebase() }
+                }
+                .controlSize(.small)
+                Button("中止") {
+                    Task { await appState.abortRebase() }
+                }
+                .controlSize(.small)
+                .tint(.red)
+            } else if summary.isCherryPicking {
+                Button("中止") {
+                    Task { await appState.abortCherryPick() }
+                }
+                .controlSize(.small)
+                .tint(.red)
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .background(Color.orange.opacity(0.12))
+    }
+
+    private func sectionHeader<Trailing: View>(
+        title: String,
+        count: Int,
+        tint: Color,
+        isExpanded: Binding<Bool>,
+        @ViewBuilder trailing: () -> Trailing
+    ) -> some View {
+        HStack(spacing: 6) {
+            Button {
+                withAnimation(.easeInOut(duration: 0.15)) {
+                    isExpanded.wrappedValue.toggle()
+                }
+            } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: isExpanded.wrappedValue ? "chevron.down" : "chevron.right")
+                        .font(.system(size: 9, weight: .bold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 10)
+                    Text(title)
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                    Text("\(count)")
+                        .font(.system(size: 10, weight: .bold, design: .monospaced))
+                        .foregroundStyle(count > 0 ? tint : .secondary)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 1)
+                        .background((count > 0 ? tint : Color.secondary).opacity(0.14), in: Capsule())
+                }
+            }
+            .buttonStyle(.plain)
+
+            Spacer()
+            trailing()
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+    }
+
+    private var commitComposer: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("提交变更")
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                Spacer()
+                let len = appState.commitSummaryText.count
+                if len > 0 {
+                    Text("\(len) 字")
+                        .font(.system(size: 10, design: .monospaced))
+                        .foregroundStyle(len > 72 ? .orange : .secondary)
+                }
+            }
+
+            TextField("提交摘要（必填，例如：feat: 新增登录校验）", text: $appState.commitSummaryText)
+                .textFieldStyle(.roundedBorder)
+                .font(.system(size: 12.5))
+                .onSubmit {
+                    if canCommitDirectly {
+                        Task { await appState.performCommit() }
+                    }
+                }
+
+            ZStack(alignment: .topLeading) {
+                TextEditor(text: $appState.commitBodyText)
+                    .font(.system(size: 12))
+                    .frame(height: 58)
+                    .scrollContentBackground(.hidden)
+                    .padding(4)
+                    .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 6))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 6)
+                            .strokeBorder(Color.primary.opacity(0.14), lineWidth: 0.75)
+                    )
+
+                if appState.commitBodyText.isEmpty {
+                    Text("详细说明（可选）...")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.tertiary)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 7)
+                        .allowsHitTesting(false)
+                }
+            }
+
+            HStack(spacing: 8) {
+                Toggle("修正上次 (Amend)", isOn: $appState.commitAmend)
+                    .toggleStyle(.checkbox)
+                    .font(.system(size: 11.5))
+
+                Spacer()
+
+                if !staged.isEmpty || !unstaged.isEmpty {
+                    Button {
+                        appState.showNewStashSheet = true
+                    } label: {
+                        Image(systemName: "tray.and.arrow.down")
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .help("将当前改动存入储藏 (Stash)")
+                }
+            }
+
+            HStack(spacing: 6) {
+                if canStageAllAndCommit {
+                    Button {
+                        Task { await appState.performCommit(stageAllFirst: true) }
+                    } label: {
+                        Text("暂存全部并提交 (\(unstaged.count))")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.regular)
+                    .keyboardShortcut(.return, modifiers: .command)
+                } else {
+                    Button {
+                        Task { await appState.performCommit(stageAllFirst: false) }
+                    } label: {
+                        let label = appState.commitAmend
+                            ? "修正上次提交"
+                            : (staged.isEmpty ? "提交（请先暂存文件）" : "提交 \(staged.count) 个已暂存文件")
+                        Text(label)
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.regular)
+                    .disabled(!canCommitDirectly)
+                    .keyboardShortcut(.return, modifiers: .command)
+                }
+            }
+        }
+        .padding(10)
+        .background(Color(nsColor: .windowBackgroundColor))
+    }
+
+    private func reveal(_ file: FileChange) {
+        guard let repoPath = appState.activeRepositoryPath else { return }
+        let full = URL(fileURLWithPath: repoPath).appendingPathComponent(file.path).path
+        ExternalToolsService.openInFinder(path: full, selectFile: true)
+    }
+
+    private func openInEditor(_ file: FileChange) {
+        guard let repoPath = appState.activeRepositoryPath else { return }
+        let full = URL(fileURLWithPath: repoPath).appendingPathComponent(file.path).path
+        appState.openInEditor(path: full)
+    }
+}
+
+private struct FileChangeRowView: View {
+    let file: FileChange
+    let isSelected: Bool
+    let onSelect: () -> Void
+    let onPrimaryAction: () -> Void
+    let onDiscard: (() -> Void)?
+    let onRevealInFinder: () -> Void
+    let onOpenInEditor: () -> Void
+
+    @State private var isHovering = false
+
+    var body: some View {
+        HStack(spacing: 7) {
+            FileStatusBadge(status: file.status)
+
+            VStack(alignment: .leading, spacing: 1) {
+                Text(file.fileName)
+                    .font(.system(size: 12, weight: isSelected ? .semibold : .regular))
+                    .foregroundStyle(isSelected ? .white : .primary)
+                    .lineLimit(1)
+
+                if !file.directoryPath.isEmpty {
+                    Text(file.directoryPath)
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(isSelected ? Color.white.opacity(0.8) : .secondary)
+                        .lineLimit(1)
+                        .truncationMode(.head)
+                }
+            }
+
+            Spacer(minLength: 4)
+
+            if isHovering || isSelected {
+                HStack(spacing: 4) {
+                    if let onDiscard {
+                        Button(action: onDiscard) {
+                            Image(systemName: "arrow.uturn.backward")
+                                .font(.system(size: 10.5, weight: .semibold))
+                                .foregroundStyle(isSelected ? .white : .red)
+                        }
+                        .buttonStyle(.plain)
+                        .help(file.isUntracked ? "移到废纸篓" : "丢弃更改")
+                    }
+
+                    Button(action: onPrimaryAction) {
+                        Image(systemName: file.isStaged ? "minus.circle.fill" : "plus.circle.fill")
+                            .font(.system(size: 12.5))
+                            .foregroundStyle(isSelected ? .white : (file.isStaged ? .orange : .green))
+                    }
+                    .buttonStyle(.plain)
+                    .help(file.isStaged ? "取消暂存" : "暂存文件")
+                }
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 5)
+        .background(
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .fill(isSelected ? Color.accentColor : (isHovering ? Color.primary.opacity(0.05) : .clear))
+                .padding(.horizontal, 4)
+        )
+        .contentShape(Rectangle())
+        .onTapGesture(perform: onSelect)
+        .onHover { isHovering = $0 }
+        .contextMenu {
+            Button(file.isStaged ? "取消暂存" : "暂存文件", action: onPrimaryAction)
+            if let onDiscard {
+                Button(file.isUntracked ? "移到废纸篓..." : "丢弃更改...", role: .destructive, action: onDiscard)
+            }
+            Divider()
+            Button("复制相对路径") {
+                ExternalToolsService.copyToPasteboard(file.path)
+            }
+            Button("在 Finder 中显示", action: onRevealInFinder)
+            Button("用默认编辑器打开", action: onOpenInEditor)
+        }
+    }
+}

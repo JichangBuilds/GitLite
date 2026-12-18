@@ -1,0 +1,208 @@
+import Foundation
+
+public struct GitCommandResult: Sendable {
+    public let stdout: String
+    public let stderr: String
+    public let exitCode: Int32
+
+    public var succeeded: Bool {
+        exitCode == 0
+    }
+}
+
+public final class GitCommandRunner: Sendable {
+    public let gitExecutablePath: String
+
+    public init(gitExecutablePath: String? = nil) {
+        if let provided = gitExecutablePath {
+            self.gitExecutablePath = provided
+        } else {
+            self.gitExecutablePath = Self.detectGitExecutable()
+        }
+    }
+
+    public static func detectGitExecutable() -> String {
+        #if arch(arm64)
+        let candidates = [
+            "/opt/homebrew/bin/git",
+            "/usr/local/bin/git",
+            "/usr/bin/git"
+        ]
+        #else
+        let candidates = [
+            "/usr/local/bin/git",
+            "/opt/homebrew/bin/git",
+            "/usr/bin/git"
+        ]
+        #endif
+        for path in candidates where FileManager.default.isExecutableFile(atPath: path) {
+            return path
+        }
+        return "/usr/bin/git"
+    }
+
+    /// Executes a git subcommand asynchronously without risking pipe buffer deadlocks.
+    public func run(
+        arguments: [String],
+        in directory: String,
+        stdinData: Data? = nil,
+        timeoutSeconds: TimeInterval = 30
+    ) async throws -> GitCommandResult {
+        guard FileManager.default.isExecutableFile(atPath: gitExecutablePath) else {
+            throw GitError.gitNotFound
+        }
+
+        let execPath = self.gitExecutablePath
+        let fullArgs = [
+            "-c", "core.quotepath=false",
+            "-c", "color.ui=false"
+        ] + arguments
+
+        return try await withCheckedThrowingContinuation { continuation in
+            let workQueue = DispatchQueue.global(qos: .userInitiated)
+            workQueue.async {
+                let process = Process()
+                process.executableURL = URL(fileURLWithPath: execPath)
+                process.arguments = fullArgs
+                process.currentDirectoryURL = URL(fileURLWithPath: directory)
+
+                var env = ProcessInfo.processInfo.environment
+                env["GIT_TERMINAL_PROMPT"] = "0"
+                env["LC_MESSAGES"] = "C"
+                if env["LANG"] == nil {
+                    env["LANG"] = "en_US.UTF-8"
+                }
+                // Ensure common Apple Silicon & Intel Homebrew / usr/local paths exist for credential helpers, gpg, or LFS
+                let existingPath = env["PATH"] ?? "/usr/bin:/bin:/usr/sbin:/sbin"
+                let extraPaths = [
+                    "/opt/homebrew/bin",
+                    "/opt/homebrew/sbin",
+                    "/usr/local/bin",
+                    "/usr/local/sbin",
+                    "/usr/bin",
+                    "/bin"
+                ]
+                let mergedPath = (extraPaths + existingPath.split(separator: ":").map(String.init))
+                    .reduce(into: [String]()) { acc, item in
+                        if !acc.contains(item) { acc.append(item) }
+                    }
+                    .joined(separator: ":")
+                env["PATH"] = mergedPath
+                process.environment = env
+
+                let stdoutPipe = Pipe()
+                let stderrPipe = Pipe()
+                process.standardOutput = stdoutPipe
+                process.standardError = stderrPipe
+
+                let stdinPipe = Pipe()
+                process.standardInput = stdinPipe
+
+                do {
+                    try process.run()
+                } catch {
+                    continuation.resume(throwing: GitError.commandFailed(
+                        command: "git \(arguments.joined(separator: " "))",
+                        exitCode: -1,
+                        stderr: error.localizedDescription
+                    ))
+                    return
+                }
+
+                // Write stdin (if provided) on a separate queue and always close EOF
+                let ioGroup = DispatchGroup()
+                ioGroup.enter()
+                DispatchQueue.global(qos: .userInitiated).async {
+                    defer {
+                        try? stdinPipe.fileHandleForWriting.close()
+                        ioGroup.leave()
+                    }
+                    if let data = stdinData, !data.isEmpty {
+                        stdinPipe.fileHandleForWriting.write(data)
+                    }
+                }
+
+                // Drain stdout and stderr concurrently to avoid pipe deadlocks on large outputs
+                final class Box: @unchecked Sendable {
+                    var stdoutData = Data()
+                    var stderrData = Data()
+                }
+                let box = Box()
+
+                ioGroup.enter()
+                DispatchQueue.global(qos: .userInitiated).async {
+                    box.stdoutData = stdoutPipe.fileHandleForReading.readDataToEndOfFile()
+                    ioGroup.leave()
+                }
+
+                ioGroup.enter()
+                DispatchQueue.global(qos: .userInitiated).async {
+                    box.stderrData = stderrPipe.fileHandleForReading.readDataToEndOfFile()
+                    ioGroup.leave()
+                }
+
+                // Timeout watchdog
+                let didTimeoutLock = NSLock()
+                var didTimeout = false
+                let timer = DispatchSource.makeTimerSource(queue: DispatchQueue.global(qos: .utility))
+                timer.schedule(deadline: .now() + timeoutSeconds)
+                timer.setEventHandler {
+                    didTimeoutLock.lock()
+                    didTimeout = true
+                    didTimeoutLock.unlock()
+                    if process.isRunning {
+                        process.terminate()
+                    }
+                }
+                timer.resume()
+
+                process.waitUntilExit()
+                timer.cancel()
+                ioGroup.wait()
+
+                didTimeoutLock.lock()
+                let timedOut = didTimeout
+                didTimeoutLock.unlock()
+
+                if timedOut {
+                    continuation.resume(throwing: GitError.timedOut(
+                        command: "git \(arguments.prefix(3).joined(separator: " "))"
+                    ))
+                    return
+                }
+
+                let stdout = String(decoding: box.stdoutData, as: UTF8.self)
+                let stderr = String(decoding: box.stderrData, as: UTF8.self)
+                continuation.resume(returning: GitCommandResult(
+                    stdout: stdout,
+                    stderr: stderr,
+                    exitCode: process.terminationStatus
+                ))
+            }
+        }
+    }
+
+    /// Runs a git command and throws `GitError.commandFailed` if exitCode != 0.
+    @discardableResult
+    public func runChecked(
+        arguments: [String],
+        in directory: String,
+        stdinData: Data? = nil,
+        timeoutSeconds: TimeInterval = 30
+    ) async throws -> String {
+        let result = try await run(
+            arguments: arguments,
+            in: directory,
+            stdinData: stdinData,
+            timeoutSeconds: timeoutSeconds
+        )
+        guard result.succeeded else {
+            throw GitError.commandFailed(
+                command: "git \(arguments.prefix(4).joined(separator: " "))",
+                exitCode: result.exitCode,
+                stderr: result.stderr.isEmpty ? result.stdout : result.stderr
+            )
+        }
+        return result.stdout
+    }
+}
