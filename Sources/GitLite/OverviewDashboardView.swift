@@ -7,6 +7,7 @@ struct OverviewDashboardView: View {
         case dirty = "有未提交"
         case ahead = "待推送"
         case behind = "待拉取"
+        case stashed = "有储藏"
         case conflict = "有冲突"
 
         var id: String { rawValue }
@@ -33,7 +34,8 @@ struct OverviewDashboardView: View {
             case .dirty: return summary.hasChanges
             case .ahead: return summary.needsPush
             case .behind: return summary.needsPull
-            case .conflict: return summary.conflictedCount > 0 || summary.hasSpecialOperation
+            case .stashed: return summary.stashCount > 0
+            case .conflict: return summary.conflictedCount > 0
             }
         }
     }
@@ -138,10 +140,17 @@ struct OverviewDashboardView: View {
                             ) { selectedFilter = .behind }
 
                             kpiCard(
-                                title: "储藏 / 冲突",
-                                value: "\(appState.totalStashCount) / \(appState.totalConflictedReposCount)",
-                                icon: "tray.full.fill",
-                                tint: appState.totalConflictedReposCount > 0 ? .red : .teal,
+                                title: "储藏",
+                                value: "\(appState.totalStashCount)",
+                                icon: "tray.full.fill", tint: .secondary,
+                                isSelected: selectedFilter == .stashed
+                            ) { selectedFilter = .stashed }
+
+                            kpiCard(
+                                title: "冲突仓库",
+                                value: "\(appState.totalConflictedReposCount)",
+                                icon: "exclamationmark.triangle.fill",
+                                tint: appState.totalConflictedReposCount > 0 ? .red : .secondary,
                                 isSelected: selectedFilter == .conflict
                             ) { selectedFilter = .conflict }
                         }

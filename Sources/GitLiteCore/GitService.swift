@@ -415,6 +415,12 @@ public final class GitService: Sendable {
 
     // MARK: - Commit History & Details
 
+    public func lastMessage(at path: String) async throws -> (summary: String, body: String) {
+        let text = try await runner.runChecked(arguments: ["log", "-1", "--format=%B", "HEAD"], in: path)
+        let lines = text.split(separator: "\n", maxSplits: 1, omittingEmptySubsequences: false)
+        return (String(lines[0]), lines.count > 1 ? lines[1].trimmingCharacters(in: .newlines) : "")
+    }
+
     public func fetchCommits(
         at repoPath: String,
         limit: Int = 200,

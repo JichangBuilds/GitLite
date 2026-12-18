@@ -73,6 +73,8 @@ public final class AppState {
         var summary = ""
         var body = ""
         var amend = false
+        var request: UUID?
+        var filled: [String]?
     }
     private var drafts: [String: Draft] = [:]
     private var draft: Draft {
@@ -89,7 +91,37 @@ public final class AppState {
     }
     public var commitAmend: Bool {
         get { draft.amend }
-        set { draft.amend = newValue }
+        set {
+            guard let path = activeRepositoryPath, draft.amend != newValue else { return }
+            draft.amend = newValue
+            draft.request = nil
+            if !newValue {
+                if draft.filled == [draft.summary, draft.body] {
+                    draft.summary = ""
+                    draft.body = ""
+                }
+                draft.filled = nil
+                return
+            }
+            guard draft.summary.isEmpty, draft.body.isEmpty else { return }
+            let id = UUID()
+            draft.request = id
+            Task {
+                do {
+                    let message = try await gitService.lastMessage(at: path)
+                    guard var value = drafts[path], value.request == id,
+                          value.summary.isEmpty, value.body.isEmpty else { return }
+                    value.summary = message.summary
+                    value.body = message.body
+                    value.filled = [value.summary, value.body]
+                    drafts[path] = value
+                } catch {
+                    guard drafts[path]?.request == id else { return }
+                    drafts[path]?.amend = false
+                    if activeRepositoryPath == path { handleError(error) }
+                }
+            }
+        }
     }
 
     // Active repository history & commit graph state

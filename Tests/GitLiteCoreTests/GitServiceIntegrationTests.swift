@@ -51,6 +51,8 @@ struct GitServiceIntegrationTests {
 
         let commits = try await service.fetchCommits(at: repo.path)
         #expect(commits.count == 1)
+        let previous = try await service.lastMessage(at: repo.path)
+        #expect(previous.summary == "初始化仓库" && previous.body == "添加中文笔记与基础内容")
         #expect(commits[0].subject == "初始化仓库")
         #expect(commits[0].body == "添加中文笔记与基础内容")
 
